@@ -1,6 +1,6 @@
 {
   "market": {
-    "date": "2026-12-05 08:53:59",
+    "date": "2026-12-05 09:53:41",
     "verifiedDate": "2026-12-04",
     "lastTradeDate": "2026-12-04",
     "sp500": 7297.1,
@@ -18,8 +18,8 @@
     "buffett": 224,
     "ma200dev": -1.0,
     "ma200dev_nasdaq": -4.5,
-    "tlt": 80.51,
-    "gld": 346.91,
+    "tlt": 79.87,
+    "gld": 342.82,
     "yieldCurve": 0.22,
     "usdcny": 6.66,
     "history60d": [
@@ -630,6 +630,29 @@
       "period": "2005-10-17 ~ 2025-12-03",
       "criteria": "VIX ∈ [18.2, 25.2] 且 200MA偏离 ∈ [-4.0%, +2.0%]",
       "sampleCount": 409,
+      "totalDays": 5065,
+      "baseline": {
+        "sp500": {
+          "6m": {
+            "wr": 74,
+            "avg": 5.0
+          },
+          "1y": {
+            "wr": 81,
+            "avg": 10.4
+          }
+        },
+        "nasdaq": {
+          "6m": {
+            "wr": 78,
+            "avg": 8.0
+          },
+          "1y": {
+            "wr": 86,
+            "avg": 17.0
+          }
+        }
+      },
       "sp500": {
         "6m": {
           "wr": 69,
@@ -756,6 +779,6 @@
     },
     "alertTriggered": false,
     "alertReasons": [],
-    "updatedAt": "2026-12-05T08:53:59.226179"
+    "updatedAt": "2026-12-05T09:53:41.287673"
   }
 }

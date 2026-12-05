@@ -17,8 +17,8 @@
 
 本项目为纯静态前端（`index.html`）+ 轻量数据文件（`market_data.json`）：
 
-1. 开启仓库 **Settings → Pages → Build and deployment**（`Deploy from a branch: main / (root)`）后，即可在手机或电脑浏览器直接访问在线看板。
-2. 内置工作流 [`.github/workflows/daily-sync.yml`](./.github/workflows/daily-sync.yml) 会在每个美股交易日收盘后（**北京时间周二至周六 05:35**）自动运行 `sync_market_data.py` 更新 `market_data.json`（也可在 Actions 页面手动触发 `workflow_dispatch`）。
+1. 在仓库 **Settings → Pages → Build and deployment** 中将 Source 设为 **GitHub Actions**（工作流已内置自动构建与显式部署，并会在部署后自动核对公网 `market_data.json`）。
+2. 内置工作流 [`.github/workflows/daily-sync.yml`](./.github/workflows/daily-sync.yml) 会在每个美股交易日收盘后（**UTC 周一至周五 21:35 = 北京时间周二至周六 05:35**）自动运行 `sync_market_data.py` 更新 `market_data.json`、推送到 `main` 并立即部署最新 GitHub Pages（也可在 Actions 页面手动触发 `workflow_dispatch`）。
 
 ### 可选：配置云端极值推送（飞书 / 钉钉 / 企业微信 / Telegram）
 

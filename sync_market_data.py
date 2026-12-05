@@ -348,10 +348,30 @@ def compute_real_backtest(cur_vix, cur_ma_dev, prev_backtest=None):
         if len(analogs) >= 5:
             break
 
+    def calc_base(ret_series):
+        arr = ret_series.dropna().values
+        if len(arr) == 0:
+            return {"wr": 50, "avg": 0.0}
+        return {
+            "wr": int(round_half_up(np.mean(arr > 0) * 100)),
+            "avg": round(float(np.mean(arr)), 1),
+        }
+
     return {
         "period": f"{valid.index[0].strftime('%Y-%m-%d')} ~ {valid.index[-1].strftime('%Y-%m-%d')}",
         "criteria": criteria_str,
         "sampleCount": int(len(matched)),
+        "totalDays": int(len(valid)),
+        "baseline": {
+            "sp500": {
+                "6m": calc_base(valid["sp_6m"]),
+                "1y": calc_base(valid["sp_1y"]),
+            },
+            "nasdaq": {
+                "6m": calc_base(valid["ndx_6m"]),
+                "1y": calc_base(valid["ndx_1y"]),
+            },
+        },
         "sp500": {
             "6m": calc_stats(matched["sp_6m"], matched["sp_dd_6m"]),
             "1y": calc_stats(matched["sp_1y"], matched["sp_dd_1y"]),
