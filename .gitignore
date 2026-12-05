@@ -1,0 +1,15 @@
+# Python bytecode & environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# Local secrets & logs
+.env
+.env.*
+*.log
+
+# OS artifacts
+.DS_Store
+Thumbs.db
