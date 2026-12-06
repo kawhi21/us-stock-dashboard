@@ -15,6 +15,9 @@ import os
 import sys
 from datetime import datetime
 from urllib.parse import parse_qs, urlparse
+from zoneinfo import ZoneInfo
+
+from etf_freshness import resolve_etf_quote, validate_etf_snapshot
 
 import numpy as np
 import pandas as pd
@@ -49,8 +52,6 @@ STATIC_PRICE_FALLBACKS = {
     "nasdaq_200ma": 26500.0,
     "vix": 18.38,
     "vix_50ma": 19.0,
-    "tlt": 79.80,
-    "gld": 335.41,
     "usdcny": 6.6605,
     "513500": 2.581,
     "513100": 2.174,
@@ -515,8 +516,20 @@ def fetch_market_metrics():
             return round(float(s.iloc[-1]), decimals)
         return round(float(fallback), decimals)
 
-    tlt_latest = safe_last("TLT", prev_or_static("tlt"), 2)
-    gld_latest = safe_last("GLD", prev_or_static("gld"), 2)
+    previous_etfs = prev_market.get("etfQuotes")
+    previous_etfs = previous_etfs if isinstance(previous_etfs, dict) else {}
+    as_of_eastern = datetime.now(ZoneInfo("America/New_York"))
+    etf_quotes = {
+        ticker.lower(): resolve_etf_quote(
+            ((dt.strftime("%Y-%m-%d"), float(value))
+             for dt, value in _safe_series(df, ticker).items()),
+            last_trade_date,
+            len(sp_series) > 0,
+            previous_etfs.get(ticker.lower()),
+            as_of_eastern,
+        )
+        for ticker in ("TLT", "GLD")
+    }
     fx_usdcny = safe_last("CNY=X", prev_or_static("usdcny"), 4)
     etf_513500 = safe_last("513500.SS", prev_or_static("513500", "513500"), 3)
     etf_513100 = safe_last("513100.SS", prev_or_static("513100", "513100"), 3)
@@ -571,8 +584,9 @@ def fetch_market_metrics():
         "buffett": buffett,
         "ma200dev": round(sp_ma_dev, 1),
         "ma200dev_nasdaq": round(ndx_ma_dev, 1),
-        "tlt": tlt_latest,
-        "gld": gld_latest,
+        "tlt": None if etf_quotes["tlt"]["stale"] else etf_quotes["tlt"]["close"],
+        "gld": None if etf_quotes["gld"]["stale"] else etf_quotes["gld"]["close"],
+        "etfQuotes": etf_quotes,
         "yieldCurve": yield_curve,
         "usdcny": fx_usdcny,
         "history60d": history60d,
@@ -924,6 +938,7 @@ def _write_json_strict(path, payload):
 
 
 def export_json(data, composite, action, alert_triggered, alert_reasons):
+    validate_etf_snapshot(data)
     payload = {
         "market": data,
         "signal": {
