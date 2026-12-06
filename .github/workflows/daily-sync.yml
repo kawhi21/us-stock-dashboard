@@ -40,6 +40,11 @@ jobs:
         if: github.event_name != 'push'
         run: pip install -r requirements.txt
 
+      - name: Verify ETF freshness regression fixtures
+        run: |
+          python3 -m unittest discover -s tests
+          node --test tests/etf_freshness_ui.test.cjs
+
       - name: Sync US market data and run 20-year backtest
         if: github.event_name != 'push'
         env:
@@ -55,6 +60,22 @@ jobs:
           fi
           python sync_market_data.py "${args[@]}"
 
+      - name: Validate market_data.json schema
+        run: |
+          python3 - <<'PY'
+          import json
+          from etf_freshness import validate_etf_snapshot
+          with open('market_data.json', encoding='utf-8') as f:
+              d = json.load(f)
+          m = d['market']
+          validate_etf_snapshot(m)
+          assert m.get('lastTradeDate'), 'Missing lastTradeDate'
+          assert m.get('sp500', 0) > 0, 'Invalid sp500'
+          bt = m['backtest']
+          assert bt['baseline']['sp500']['1y']['wr'] > 0, 'Missing baseline stats'
+          print('JSON_SCHEMA_OK', 'date=', m['date'], 'lastTradeDate=', m['lastTradeDate'], 'sp500=', m['sp500'])
+          PY
+
       - name: Commit and push updated market_data.json
         if: github.event_name != 'push'
         run: |
@@ -68,20 +89,6 @@ jobs:
           git commit -m "chore(data): auto-sync US market close data [skip ci]"
           git pull --rebase --autostash origin main
           git push origin main
-
-      - name: Validate market_data.json schema
-        run: |
-          python3 - <<'PY'
-          import json
-          with open('market_data.json', encoding='utf-8') as f:
-              d = json.load(f)
-          m = d['market']
-          assert m.get('lastTradeDate'), 'Missing lastTradeDate'
-          assert m.get('sp500', 0) > 0, 'Invalid sp500'
-          bt = m['backtest']
-          assert bt['baseline']['sp500']['1y']['wr'] > 0, 'Missing baseline stats'
-          print('JSON_SCHEMA_OK', 'date=', m['date'], 'lastTradeDate=', m['lastTradeDate'], 'sp500=', m['sp500'])
-          PY
 
       - name: Configure Pages
         uses: actions/configure-pages@v5
@@ -101,6 +108,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import json, os, time, urllib.request
+          from etf_freshness import dashboard_snapshot_matches
           with open('market_data.json', encoding='utf-8') as f:
               local = json.load(f)['market']
           page_url = os.environ['PAGE_URL'].rstrip('/')
@@ -110,10 +118,10 @@ jobs:
                   req = urllib.request.Request(f'{target}?t={int(time.time())}_{attempt}', headers={'Cache-Control': 'no-cache'})
                   with urllib.request.urlopen(req, timeout=10) as resp:
                       remote = json.loads(resp.read().decode('utf-8'))['market']
-                  if remote.get('date') == local.get('date') and remote.get('lastTradeDate') == local.get('lastTradeDate'):
+                  if dashboard_snapshot_matches(local, remote):
                       print('PUBLIC_PAGES_VERIFIED', remote.get('lastTradeDate'), remote.get('date'), target)
                       raise SystemExit(0)
-                  print(f"Attempt {attempt}: remote date {remote.get('date')} != local {local.get('date')}")
+                  print(f"Attempt {attempt}: public snapshot dates or ETF quote fields differ")
               except Exception as exc:
                   print(f'Attempt {attempt}: waiting ({exc})')
               time.sleep(5)

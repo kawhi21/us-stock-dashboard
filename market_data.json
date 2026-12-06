@@ -18,8 +18,24 @@
     "buffett": 224,
     "ma200dev": -1.0,
     "ma200dev_nasdaq": -4.5,
-    "tlt": 79.87,
-    "gld": 342.82,
+    "tlt": 80.51,
+    "gld": 346.91,
+    "etfQuotes": {
+      "tlt": {
+        "close": 80.51,
+        "tradeDate": "2026-12-04",
+        "stale": false,
+        "source": "verified_backfill",
+        "sourceUrl": "https://stockanalysis.com/etf/tlt/history/"
+      },
+      "gld": {
+        "close": 346.91,
+        "tradeDate": "2026-12-04",
+        "stale": false,
+        "source": "verified_backfill",
+        "sourceUrl": "https://stockanalysis.com/etf/gld/history/"
+      }
+    },
     "yieldCurve": 0.22,
     "usdcny": 6.66,
     "history60d": [

@@ -579,14 +579,14 @@
               <td class="py-2 px-2 font-semibold">美国长期国债 (20Y+ 美债)</td>
               <td class="py-2 px-2 font-mono text-[var(--primary)] font-bold">513360 (博时美债)</td>
               <td class="py-2 px-2 font-mono">003423 (华安全球美元)</td>
-              <td class="py-2 px-2 font-mono">TLT / IEF</td>
+              <td class="py-2 px-2 font-mono">TLT / IEF<div id="tltQuote" class="mt-1 text-[11px] text-[var(--muted-foreground)]">收盘价待核验</div></td>
               <td class="py-2 px-2 text-[var(--muted-foreground)]">美股大跌时的避险压舱石。在全天候配置中充当负相关避风港。</td>
             </tr>
             <tr class="border-b border-[var(--border)]">
               <td class="py-2 px-2 font-semibold">黄金资产 (Gold)</td>
               <td class="py-2 px-2 font-mono text-[var(--primary)] font-bold">518880 (华安黄金ETF)</td>
               <td class="py-2 px-2 font-mono">000216 (华安黄金联接)</td>
-              <td class="py-2 px-2 font-mono">GLD / IAU</td>
+              <td class="py-2 px-2 font-mono">GLD / IAU<div id="gldQuote" class="mt-1 text-[11px] text-[var(--muted-foreground)]">收盘价待核验</div></td>
               <td class="py-2 px-2 text-[var(--muted-foreground)]">抗通胀与去美元化防御标的，资产组合中保持 7.5%~20% 权重。</td>
             </tr>
           </tbody>
@@ -919,8 +919,12 @@ const REAL_SYNC_DATA = {
   ma200dev_nasdaq: -4.5,
   yieldCurve: 0.22,        // FRED T10Y2Y (2026-12-04)
   pmi: 51.8,
-  tlt: 80.51,
-  gld: 346.91,
+  tlt: null,
+  gld: null,
+  etfQuotes: {
+    tlt: { close: 80.51, tradeDate: '2026-12-04', stale: true, source: 'offline_snapshot' },
+    gld: { close: 346.91, tradeDate: '2026-12-04', stale: true, source: 'offline_snapshot' }
+  },
   usdcny: 6.66,
   qdii: {
     '513500': { name: '博时标普500ETF', price: 2.589 },
@@ -2832,8 +2836,43 @@ function updateDynamicMarketCopy() {
   }
 }
 
+// ETF quote rendering starts here; dates always belong to the individual ETF.
+function normalizeEtfQuotes(payload) {
+  const quotes = {};
+  const session = payload.lastTradeDate;
+  for (const key of ['tlt', 'gld']) {
+    const item = payload.etfQuotes?.[key];
+    if (!item || !Number.isFinite(item.close) || item.close <= 0 ||
+        typeof item.tradeDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(item.tradeDate) ||
+        (session && item.tradeDate > session)) {
+      quotes[key] = { close: null, tradeDate: null, stale: true };
+      continue;
+    }
+    const current = item.stale === false && item.tradeDate === session &&
+      payload[key] === item.close && ['yahoo_finance_daily_close', 'verified_backfill'].includes(item.source);
+    quotes[key] = { close: item.close, tradeDate: item.tradeDate, stale: !current };
+  }
+  return quotes;
+}
+
+function renderEtfQuotes() {
+  for (const key of ['tlt', 'gld']) {
+    const el = document.getElementById(key + 'Quote');
+    if (!el) continue;
+    const quote = MKT.etfQuotes[key];
+    if (!quote || quote.close == null) {
+      el.textContent = '收盘价待核验（无逐只交易日）';
+      continue;
+    }
+    const price = 'USD ' + quote.close.toFixed(2) + ' · ' + quote.tradeDate;
+    el.textContent = quote.stale ? price + ' · 数据滞后，仅供参考' : price + ' · 收盘';
+  }
+}
+// ETF quote rendering ends here.
+
 function refreshAllViews() {
   updateDynamicMarketCopy();
+  renderEtfQuotes();
   renderStrip();
   runSimulation();
   renderAdvisor();
@@ -2850,6 +2889,11 @@ function refreshAllViews() {
 
 function applySyncedMarketData(payloadData, sourceMode) {
   Object.assign(MKT, payloadData);
+  // Missing/legacy metadata must overwrite prior state, not inherit a fresh flag.
+  MKT.etfQuotes = normalizeEtfQuotes(payloadData);
+  for (const key of ['tlt', 'gld']) {
+    MKT[key] = MKT.etfQuotes[key].stale ? null : MKT.etfQuotes[key].close;
+  }
   if (payloadData.forwardPE_sp500 != null) MKT.forwardPE = Number(payloadData.forwardPE_sp500);
   MKT._syncedVix = Number(MKT.vix);
   MKT._syncedMa = Number(MKT.ma200dev);
