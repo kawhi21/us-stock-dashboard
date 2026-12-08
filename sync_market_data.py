@@ -13,11 +13,12 @@ import json
 import math
 import os
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
 from etf_freshness import resolve_etf_quote, validate_etf_snapshot
+from market_sessions import CORE_KEYS, completed_session, decisions_ready, require_expected_session
 
 import numpy as np
 import pandas as pd
@@ -420,8 +421,19 @@ def fetch_market_metrics():
         print(f"  ⚠️ Yahoo Finance 抓取异常: {exc}")
         df = pd.DataFrame()
 
+    expected_session, next_close = completed_session(datetime.now(timezone.utc))
+
+    def us_daily_close(ticker):
+        series = _safe_series(df, ticker).sort_index()
+        if series.empty:
+            return series
+        return series[series.index.strftime("%Y-%m-%d") <= expected_session]
+
+    def observed_date(series):
+        return None if series.empty else series.index[-1].strftime("%Y-%m-%d")
+
     # 标普 500 与 200 日均线
-    sp_series = _safe_series(df, "^GSPC")
+    sp_series = us_daily_close("^GSPC")
     history60d = []
     if len(sp_series) > 0:
         last_trade_date = sp_series.index[-1].strftime("%Y-%m-%d")
@@ -451,7 +463,7 @@ def fetch_market_metrics():
     sp_ma_dev = float(((sp_latest - sp_200ma) / sp_200ma) * 100.0) if sp_200ma > 0 else 0.0
 
     # 纳斯达克 100 与真实 200 日均线
-    ndx_series = _safe_series(df, "^NDX")
+    ndx_series = us_daily_close("^NDX")
     history60d_nasdaq = []
     if len(ndx_series) > 0:
         ndx_latest = float(ndx_series.iloc[-1])
@@ -470,7 +482,7 @@ def fetch_market_metrics():
                     }
                 )
     else:
-        qqq_series = _safe_series(df, "QQQ")
+        qqq_series = us_daily_close("QQQ")
         if len(qqq_series) > 0:
             ndx_latest = float(qqq_series.iloc[-1]) * 48.5
             qqq_ma_series = qqq_series.rolling(window=200).mean()
@@ -500,7 +512,7 @@ def fetch_market_metrics():
     ndx_ma_dev = float(((ndx_latest - ndx_200ma) / ndx_200ma) * 100.0) if ndx_200ma > 0 else 0.0
 
     # VIX
-    vix_series = _safe_series(df, "^VIX")
+    vix_series = us_daily_close("^VIX")
     if len(vix_series) > 0:
         vix_latest = float(vix_series.iloc[-1])
         vix_50ma_valid = vix_series.rolling(window=50).mean().dropna()
@@ -522,9 +534,9 @@ def fetch_market_metrics():
     etf_quotes = {
         ticker.lower(): resolve_etf_quote(
             ((dt.strftime("%Y-%m-%d"), float(value))
-             for dt, value in _safe_series(df, ticker).items()),
+             for dt, value in us_daily_close(ticker).items()),
             last_trade_date,
-            len(sp_series) > 0,
+            observed_date(sp_series) == expected_session,
             previous_etfs.get(ticker.lower()),
             as_of_eastern,
         )
@@ -569,6 +581,9 @@ def fetch_market_metrics():
         "date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "verifiedDate": VERIFIED_DATE,
         "lastTradeDate": last_trade_date,
+        "indexCloseVerified": observed_date(sp_series) == expected_session,
+        "freshUntil": next_close if observed_date(sp_series) == expected_session else None,
+        "coreCloseDates": dict(zip(CORE_KEYS, (observed_date(sp_series), observed_date(ndx_series), observed_date(vix_series)))),
         "sp500": round(sp_latest, 1),
         "sp500_200ma": round(sp_200ma, 1),
         "nasdaq": round(ndx_latest, 1),
@@ -1003,12 +1018,17 @@ def main():
     args = parser.parse_args()
 
     data = fetch_market_metrics()
+    workflow_session = os.environ.get("EXPECTED_US_SESSION")
+    if workflow_session:
+        require_expected_session(data, workflow_session, os.environ.get("NEXT_US_CLOSE_UTC"))
     composite, action = calculate_composite_signal(data)
     alert_triggered, alert_reasons = evaluate_alert_triggers(data, composite)
     export_json(data, composite, action, alert_triggered, alert_reasons)
 
     if args.webhook:
-        if args.alert_only and not alert_triggered:
+        if workflow_session and not decisions_ready(data, workflow_session):
+            print("[4/4] 核心收盘数据未齐，跳过 Webhook。")
+        elif args.alert_only and not alert_triggered:
             print("[4/4] --alert-only 模式：当前未命中极值预警阈值，已跳过 Webhook 推送。")
         else:
             send_webhook(

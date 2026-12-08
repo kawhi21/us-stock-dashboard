@@ -4,21 +4,42 @@ on:
   schedule:
     # UTC 21:35 Mon-Fri = Beijing Time 05:35 Tue-Sat (after Mon-Fri US market close)
     - cron: '35 21 * * 1-5'
+    # Same-provider backstop. Skip when the expected close is already complete on Pages.
+    - cron: '18 22 * * 1-5'
   push:
     branches: [main]
   workflow_dispatch:
+  pull_request:
+    branches: [main]
 
 permissions:
-  contents: write
-  pages: write
-  id-token: write
+  contents: read
 
 concurrency:
-  group: "pages-and-sync"
+  group: ${{ github.event_name == 'pull_request' && github.ref || 'pages-and-sync' }}
   cancel-in-progress: false
 
 jobs:
+  regression:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+      - run: pip install -r requirements.txt
+      - run: python3 -m unittest discover -s tests
+      - run: node --test tests/*.test.cjs
+
   sync-and-deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -27,32 +48,69 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          ref: main
           fetch-depth: 0
 
       - name: Set up Python
-        if: github.event_name != 'push'
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
           cache: 'pip'
 
       - name: Install dependencies
-        if: github.event_name != 'push'
         run: pip install -r requirements.txt
 
       - name: Verify ETF freshness regression fixtures
         run: |
           python3 -m unittest discover -s tests
-          node --test tests/etf_freshness_ui.test.cjs
+          node --test tests/*.test.cjs
+
+      - name: Determine expected NYSE session and whether Pages needs recovery
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SCHEDULE_CRON: ${{ github.event.schedule }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          python3 - <<'PY'
+          from datetime import datetime, timezone
+          import json, os
+          from market_sessions import (
+              completed_session, plan_publication, read_public_market,
+          )
+          now = datetime.now(timezone.utc)
+          session, cutoff = completed_session(now)
+          with open('market_data.json', encoding='utf-8') as file:
+              local = json.load(file)['market']
+          published = {}
+          event = os.environ['EVENT_NAME']
+          if event != 'push':
+              try:
+                  published = read_public_market()
+              except Exception as error:
+                  print(f"PUBLIC_PAGES_PREFLIGHT_NOT_READY: {type(error).__name__}")
+          deploy, sync, notify = plan_publication(
+              event, os.environ['SCHEDULE_CRON'], now, local, published, session, cutoff,
+          )
+          notify = notify and os.environ['RUN_ATTEMPT'] == '1'
+          print(f"EXPECTED_NYSE={session} NEXT_CLOSE_UTC={cutoff} DEPLOY={deploy} SYNC={sync} NOTIFY={notify}")
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
+              out.write(f"session={session}\ncutoff={cutoff}\n")
+              for name, flag in [('deploy', deploy), ('sync', sync), ('notify', notify)]:
+                  out.write(f"{name}={str(flag).lower()}\n")
+          PY
 
       - name: Sync US market data and run 20-year backtest
-        if: github.event_name != 'push'
+        if: steps.plan.outputs.sync == 'true'
         env:
+          EXPECTED_US_SESSION: ${{ steps.plan.outputs.session }}
+          NEXT_US_CLOSE_UTC: ${{ steps.plan.outputs.cutoff }}
+          SEND_MARKET_ALERT: ${{ steps.plan.outputs.notify }}
           WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
           WEBHOOK_CHANNEL: ${{ secrets.WEBHOOK_CHANNEL }}
         run: |
           args=()
-          if [ -n "$WEBHOOK_URL" ]; then
+          if [ "$SEND_MARKET_ALERT" = true ] && [ -n "$WEBHOOK_URL" ]; then
             args+=(--alert-only --webhook "$WEBHOOK_URL")
             if [ -n "$WEBHOOK_CHANNEL" ]; then
               args+=(--channel "$WEBHOOK_CHANNEL")
@@ -60,24 +118,18 @@ jobs:
           fi
           python sync_market_data.py "${args[@]}"
 
-      - name: Validate market_data.json schema
-        run: |
-          python3 - <<'PY'
-          import json
-          from etf_freshness import validate_etf_snapshot
-          with open('market_data.json', encoding='utf-8') as f:
-              d = json.load(f)
-          m = d['market']
-          validate_etf_snapshot(m)
-          assert m.get('lastTradeDate'), 'Missing lastTradeDate'
-          assert m.get('sp500', 0) > 0, 'Invalid sp500'
-          bt = m['backtest']
-          assert bt['baseline']['sp500']['1y']['wr'] > 0, 'Missing baseline stats'
-          print('JSON_SCHEMA_OK', 'date=', m['date'], 'lastTradeDate=', m['lastTradeDate'], 'sp500=', m['sp500'])
-          PY
+      - name: Validate market_data.json before deploy or git write
+        if: steps.plan.outputs.deploy == 'true'
+        env:
+          EXPECTED_US_SESSION: ${{ steps.plan.outputs.session }}
+          NEXT_US_CLOSE_UTC: ${{ steps.plan.outputs.cutoff }}
+        run: python3 -m market_publication validate
 
       - name: Commit and push updated market_data.json
-        if: github.event_name != 'push'
+        if: steps.plan.outputs.sync == 'true'
+        env:
+          EXPECTED_US_SESSION: ${{ steps.plan.outputs.session }}
+          NEXT_US_CLOSE_UTC: ${{ steps.plan.outputs.cutoff }}
         run: |
           if git diff --quiet market_data.json; then
             echo "No changes to market_data.json"
@@ -88,42 +140,28 @@ jobs:
           git add market_data.json
           git commit -m "chore(data): auto-sync US market close data [skip ci]"
           git pull --rebase --autostash origin main
+          python3 -m market_publication validate
           git push origin main
 
       - name: Configure Pages
+        if: steps.plan.outputs.deploy == 'true'
         uses: actions/configure-pages@v5
 
       - name: Upload Pages artifact
+        if: steps.plan.outputs.deploy == 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: '.'
 
       - name: Deploy to GitHub Pages
+        if: steps.plan.outputs.deploy == 'true'
         id: deployment
         uses: actions/deploy-pages@v4
 
       - name: Verify live public market_data.json matches deployed commit
+        if: steps.plan.outputs.deploy == 'true'
         env:
           PAGE_URL: ${{ steps.deployment.outputs.page_url }}
-        run: |
-          python3 - <<'PY'
-          import json, os, time, urllib.request
-          from etf_freshness import dashboard_snapshot_matches
-          with open('market_data.json', encoding='utf-8') as f:
-              local = json.load(f)['market']
-          page_url = os.environ['PAGE_URL'].rstrip('/')
-          target = f'{page_url}/market_data.json'
-          for attempt in range(1, 13):
-              try:
-                  req = urllib.request.Request(f'{target}?t={int(time.time())}_{attempt}', headers={'Cache-Control': 'no-cache'})
-                  with urllib.request.urlopen(req, timeout=10) as resp:
-                      remote = json.loads(resp.read().decode('utf-8'))['market']
-                  if dashboard_snapshot_matches(local, remote):
-                      print('PUBLIC_PAGES_VERIFIED', remote.get('lastTradeDate'), remote.get('date'), target)
-                      raise SystemExit(0)
-                  print(f"Attempt {attempt}: public snapshot dates or ETF quote fields differ")
-              except Exception as exc:
-                  print(f'Attempt {attempt}: waiting ({exc})')
-              time.sleep(5)
-          raise SystemExit('Public market_data.json verification failed after 12 attempts')
-          PY
+          EXPECTED_US_SESSION: ${{ steps.plan.outputs.session }}
+          NEXT_US_CLOSE_UTC: ${{ steps.plan.outputs.cutoff }}
+        run: python3 -m market_publication verify-pages

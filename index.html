@@ -111,6 +111,8 @@
     </div>
   </div>
 
+  <div id="marketFreshnessWarning" role="status" hidden class="sticky top-0 z-40 card px-3 py-2 text-sm font-semibold" style="color: var(--warning);"></div>
+
   <!-- Market Status Strip (5 Core KPI Cards) -->
   <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3" id="statusStrip"></div>
 
@@ -902,6 +904,9 @@ const REAL_SYNC_DATA = {
   date: '2026-12-05 09:53:41',
   verifiedDate: '2026-12-04',
   lastTradeDate: '2026-12-04',
+  indexCloseVerified: false,
+  freshUntil: null,
+  coreCloseDates: null,
   sp500: 7297.1,           // S&P Dow Jones (Yahoo Finance)
   sp500_200ma: 7367.3,
   nasdaq: 26895.4,         // Nasdaq 100
@@ -1160,9 +1165,34 @@ function switchTab(t) {
 // ================================================================
 // STATUS STRIP (5 Core KPI Cards)
 // ================================================================
+// Dashboard closing-session status starts here.
+function marketCloseStatus(data, nowMs = Date.now()) {
+  const d = data.lastTradeDate;
+  const cutoff = data.freshUntil;
+  const expiry = typeof cutoff === 'string' && cutoff.endsWith('Z') ? Date.parse(cutoff) : NaN;
+  if (data.indexCloseVerified !== true || typeof d !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(d) || !Number.isFinite(expiry)) {
+    return { ready: false, closeExpired: true, text: '收盘时效未核验，仅供历史参考' };
+  }
+  if (nowMs >= expiry) {
+    return { ready: false, closeExpired: true, text: '上一交易日行情已滞后，等待更新' };
+  }
+  const missing = ['sp500', 'nasdaq', 'vix'].filter(key => data.coreCloseDates?.[key] !== d);
+  if (missing.length) {
+    return { ready: false, closeExpired: false, text: '核心行情未齐，仅供参考' };
+  }
+  return { ready: true, closeExpired: false, text: '最近完成的收盘交易日已核验' };
+}
+// Dashboard closing-session status ends here.
+
 function updateSyncBtnBadge() {
   const badge = document.getElementById('syncBtnBadge');
   if (!badge) return;
+  const closeStatus = marketCloseStatus(MKT);
+  if (!closeStatus.ready) {
+    badge.textContent = '(' + closeStatus.text + ')';
+    return;
+  }
   const fgTag = getFgLabel(MKT.fearGreed);
   const vixMeta = classifyVix(MKT.vix);
   const live = isLiveMarketMode();
@@ -1186,8 +1216,17 @@ function renderStrip() {
   const ndxMaZone = classifyMa200Zone(ndxDev);
   const live = isLiveMarketMode();
 
+  const closeStatus = marketCloseStatus(MKT);
+  const warning = document.getElementById('marketFreshnessWarning');
+  if (warning) {
+    warning.hidden = closeStatus.ready;
+    warning.textContent = closeStatus.ready ? '' :
+      '⚠️ ' + closeStatus.text + '（收盘基准：' + (MKT.lastTradeDate || '未知') + '）。页面其他推演不代表当前信号。';
+  }
   const items = [
-    { label:'综合决策建议', value: `${cs}/100 · ${signal.short}`, color: signal.color, sub: live ? '多因子加权量化' : '🎛️ 沙盒推演模式' },
+    closeStatus.ready || !live
+      ? { label:'综合决策建议', value: `${cs}/100 · ${signal.short}`, color: signal.color, sub: live ? '多因子加权量化' : '🎛️ 沙盒推演模式' }
+      : { label:'综合决策建议', value: '等待当前收盘', sub: closeStatus.text },
     { label:'CNN 恐惧与贪婪', value: `${MKT.fearGreed} (${fgLabel})`, color: fgColor, sub: '源: CNN Business' },
     { label:'VIX 恐慌指数', value: `${Number(MKT.vix).toFixed(1)} (${vixMeta.label})`, color: vixMeta.color, sub: '源: CBOE 芝加哥期权' },
     {
@@ -1210,7 +1249,8 @@ function renderStrip() {
   ).join('');
   updateSyncBtnBadge();
   const timeEl = document.getElementById('headerTime');
-  if (timeEl) timeEl.textContent = (live ? '数据基准: ' : '沙盒模式 · 基准: ') + (MKT.date || getLocalDateStr());
+  if (timeEl) timeEl.textContent = (live ? '收盘基准: ' : '沙盒模式 · 收盘基准: ') +
+    (MKT.lastTradeDate || '未知') + ' · ' + closeStatus.text;
 }
 
 function getSignalBrief(s) {
@@ -1983,6 +2023,7 @@ function setupSP200ChartInteraction(ctx) {
 }
 
 function renderAdvisor() {
+  const closeStatus = marketCloseStatus(MKT);
   const cs = compositeScore();
   const signal = getSignalBrief(cs);
   const d6 = getDist('6m', 'sp500');
@@ -2013,7 +2054,8 @@ function renderAdvisor() {
          🎛️ 沙盒区间参考：当前推演区间对应标普 1 年历史上涨比例约 <strong class="font-mono" style="color:${wColor}">${d1.wr}%</strong>（均值 <strong class="font-mono">${fmtSigned(d1.avg, 1)}%</strong>）。
        </div>`;
 
-  document.getElementById('mainRecommendation').innerHTML = `
+  const main = document.getElementById('mainRecommendation');
+  main.innerHTML = !closeStatus.ready ? '' : `
     <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-center mb-4">
       <div class="md:col-span-5 flex flex-col items-center justify-center">
         ${buildSignalGaugeSVG(cs, signal)}
@@ -2036,6 +2078,8 @@ function renderAdvisor() {
       </div>
     </div>
   `;
+
+  if (!closeStatus.ready) main.textContent = closeStatus.text + '。暂不显示当前操作建议。';
 
   renderSP200Chart();
 
@@ -2855,6 +2899,14 @@ function normalizeEtfQuotes(payload) {
   return quotes;
 }
 
+function clearExpiredEtfPrices() {
+  const expired = marketCloseStatus(MKT).closeExpired;
+  for (const key of ['tlt', 'gld']) {
+    const quote = MKT.etfQuotes[key];
+    MKT[key] = !quote || quote.stale || expired ? null : quote.close;
+  }
+}
+
 function renderEtfQuotes() {
   for (const key of ['tlt', 'gld']) {
     const el = document.getElementById(key + 'Quote');
@@ -2865,7 +2917,8 @@ function renderEtfQuotes() {
       continue;
     }
     const price = 'USD ' + quote.close.toFixed(2) + ' · ' + quote.tradeDate;
-    el.textContent = quote.stale ? price + ' · 数据滞后，仅供参考' : price + ' · 收盘';
+    el.textContent = quote.stale || marketCloseStatus(MKT).closeExpired
+      ? price + ' · 数据滞后，仅供参考' : price + ' · 收盘';
   }
 }
 // ETF quote rendering ends here.
@@ -2891,9 +2944,10 @@ function applySyncedMarketData(payloadData, sourceMode) {
   Object.assign(MKT, payloadData);
   // Missing/legacy metadata must overwrite prior state, not inherit a fresh flag.
   MKT.etfQuotes = normalizeEtfQuotes(payloadData);
-  for (const key of ['tlt', 'gld']) {
-    MKT[key] = MKT.etfQuotes[key].stale ? null : MKT.etfQuotes[key].close;
-  }
+  MKT.indexCloseVerified = payloadData.indexCloseVerified === true;
+  MKT.freshUntil = payloadData.freshUntil ?? null;
+  MKT.coreCloseDates = payloadData.coreCloseDates ?? null;
+  clearExpiredEtfPrices();
   if (payloadData.forwardPE_sp500 != null) MKT.forwardPE = Number(payloadData.forwardPE_sp500);
   MKT._syncedVix = Number(MKT.vix);
   MKT._syncedMa = Number(MKT.ma200dev);
@@ -2997,6 +3051,11 @@ async function loadRealSyncData(silent = false) {
   }
 
   if (!silent) {
+    const status = marketCloseStatus(MKT);
+    if (!status.ready) {
+      alert(status.text + '（收盘基准：' + (MKT.lastTradeDate || '未知') + '）');
+      return;
+    }
     const cs = compositeScore();
     const sg = getSignalBrief(cs);
     const tradeLine = MKT.lastTradeDate ? `\n• 美股最新收盘交易日: ${MKT.lastTradeDate}` : '';
@@ -3224,6 +3283,10 @@ function updateAlertPreview() {
 
   const previewBox = document.getElementById('alertCardPreview');
   if (!previewBox) return;
+  if (!marketCloseStatus(MKT).ready) {
+    previewBox.textContent = '收盘数据未核验或有滞后，暂不展示实盘预警。';
+    return;
+  }
   previewBox.innerHTML = `
     <div class="text-xs space-y-2">
       <div class="flex items-center justify-between gap-2 flex-wrap pb-1.5 border-b border-[var(--border)]">
@@ -3253,6 +3316,10 @@ function updateAlertPreview() {
 }
 
 function simulateSendAlert() {
+  if (!marketCloseStatus(MKT).ready) {
+    alert('收盘数据未核验或有滞后，暂不生成当日预警预览。');
+    return;
+  }
   const channel = document.getElementById('alertChannel').value;
   const url = document.getElementById('alertWebhookUrl').value.trim();
   const cs = compositeScore();
@@ -4125,6 +4192,16 @@ switchCrisisCase('covid2020');
 renderCrisisMatrix();
 applySyncedMarketData(REAL_SYNC_DATA, '内置最新核验快照');
 loadRealSyncData(true);
+setInterval(() => {
+  clearExpiredEtfPrices();
+  renderEtfQuotes();
+  renderStrip();
+  if (!marketCloseStatus(MKT).ready) {
+    const advisor = document.getElementById('mainRecommendation');
+    if (advisor) advisor.textContent = marketCloseStatus(MKT).text + '。暂不显示当前操作建议。';
+    updateAlertPreview();
+  }
+}, 60000);
 
 // Attach auto-save to inputs
 document.querySelectorAll('input, select').forEach(el => {
