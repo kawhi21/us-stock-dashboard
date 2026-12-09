@@ -1,6 +1,6 @@
 {
   "market": {
-    "date": "2026-12-09 06:04:52",
+    "date": "2026-12-09 06:46:35",
     "verifiedDate": "2026-12-04",
     "lastTradeDate": "2026-12-08",
     "indexCloseVerified": true,
@@ -42,7 +42,7 @@
       }
     },
     "yieldCurve": 0.22,
-    "usdcny": 6.6739,
+    "usdcny": 6.675,
     "history60d": [
       {
         "d": "09-15",
@@ -768,15 +768,15 @@
     "qdii": {
       "513500": {
         "name": "博时标普500ETF",
-        "price": 2.543
+        "price": 2.548
       },
       "513100": {
         "name": "国泰纳指100ETF",
-        "price": 2.104
+        "price": 2.105
       },
       "159941": {
         "name": "广发纳指100ETF",
-        "price": 1.55
+        "price": 1.554
       }
     },
     "sources": {
@@ -800,6 +800,6 @@
     },
     "alertTriggered": false,
     "alertReasons": [],
-    "updatedAt": "2026-12-09T06:04:52.656057"
+    "updatedAt": "2026-12-09T06:46:35.857434"
   }
 }
