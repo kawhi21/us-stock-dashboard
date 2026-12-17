@@ -1,6 +1,6 @@
 {
   "market": {
-    "date": "2026-12-17 01:54:04",
+    "date": "2026-12-17 02:26:28",
     "verifiedDate": "2026-12-04",
     "lastTradeDate": "2026-12-16",
     "indexCloseVerified": true,
@@ -25,24 +25,24 @@
     "buffett": 224,
     "ma200dev": -5.4,
     "ma200dev_nasdaq": -7.0,
-    "tlt": null,
-    "gld": null,
+    "tlt": 81.64,
+    "gld": 335.09,
     "etfQuotes": {
       "tlt": {
-        "close": 82.33,
-        "tradeDate": "2026-12-15",
-        "stale": true,
+        "close": 81.64,
+        "tradeDate": "2026-12-16",
+        "stale": false,
         "source": "yahoo_finance_daily_close"
       },
       "gld": {
-        "close": 339.13,
-        "tradeDate": "2026-12-15",
-        "stale": true,
+        "close": 335.09,
+        "tradeDate": "2026-12-16",
+        "stale": false,
         "source": "yahoo_finance_daily_close"
       }
     },
     "yieldCurve": 0.22,
-    "usdcny": 6.7107,
+    "usdcny": 6.7076,
     "history60d": [
       {
         "d": "09-23",
@@ -800,6 +800,6 @@
     },
     "alertTriggered": false,
     "alertReasons": [],
-    "updatedAt": "2026-12-17T01:54:04.201112"
+    "updatedAt": "2026-12-17T02:26:28.533316"
   }
 }
