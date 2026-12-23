@@ -28,8 +28,17 @@ import yfinance as yf
 WORKSPACE_DIR = os.path.dirname(os.path.abspath(__file__))
 ARTIFACT_DIR = os.environ.get("DASHBOARD_ARTIFACT_DIR", "").strip()
 
-# 2026-12-04 权威机构交叉核验基准（在外部估值无免费实时 API 或 CNN 反爬拦截时作为核验基准/回退）
+# 权威机构交叉核验基准（在外部估值无免费实时 API 或反爬/网络异常时作为核验基准/回退）
 VERIFIED_DATE = "2026-12-04"
+VERIFIED_DATES = {
+    "forwardPE_sp500": "2026-12-04",
+    "forwardPE_nasdaq": "2026-12-04",
+    "cape": "2026-12-04",
+    "buffett": "2026-12-04",
+    "bondYield10y": "2026-12-21",
+    "yieldCurve": "2026-12-22",
+    "pmi": "2026-11",
+}
 VERIFIED_BENCHMARKS = {
     # CNN Business Fear & Greed Index (2026-12-04 核验: 47, Neutral 中性)
     "fearGreed": 47,
@@ -41,8 +50,12 @@ VERIFIED_BENCHMARKS = {
     "cape": 38.5,
     # FRED / MacroMicro Wilshire 5000 / US Nominal GDP (2026-12-04 核验: ≈ 223.8%)
     "buffett": 224,
-    # FRED T10Y2Y 10年期与2年期美债利差 (2026-12-03 核验: +0.22%)
-    "yieldCurve": 0.22,
+    # FRED DGS10 10年期美债收益率 (2026-12-21 核验: 5.02%)
+    "bondYield10y": 5.02,
+    # FRED T10Y2Y 10年期与2年期美债利差 (2026-12-22 核验: +0.17%)
+    "yieldCurve": 0.17,
+    # ISM 制造业 PMI (2026-11 核验: 55.4)
+    "pmi": 55.4,
 }
 
 # 市场价格最后防线回退值（仅在网络异常且本地无旧快照时兜底）
@@ -386,6 +399,38 @@ def compute_real_backtest(cur_vix, cur_ma_dev, prev_backtest=None):
     }
 
 
+def fetch_fred_latest(series_id, fallback_val, fallback_date):
+    """从美联储 FRED 公开 CSV 接口抓取最新有效观测值与观测日期，异常时回退基准值。"""
+    url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}"
+    try:
+        resp = requests.get(
+            url,
+            headers={"User-Agent": "us-stock-dashboard/1.0"},
+            timeout=10,
+        )
+        if resp.status_code == 200 and resp.text:
+            lines = resp.text.splitlines()
+            for raw_line in reversed(lines[1:]):
+                line = raw_line.strip()
+                if not line or "," not in line:
+                    continue
+                date_str, val_str = line.split(",", 1)
+                date_str = date_str.strip()
+                val_str = val_str.strip()
+                if not val_str or val_str == ".":
+                    continue
+                val = round(float(val_str), 2)
+                if math.isfinite(val):
+                    return val, date_str, f"美联储 FRED {series_id} ({date_str})"
+    except Exception as exc:
+        print(f"  ⚠️ FRED {series_id} 抓取异常，回退基准值 ({fallback_date}): {exc}")
+    return (
+        round(float(fallback_val), 2),
+        fallback_date,
+        f"美联储 FRED {series_id} ({fallback_date} 核验回退)",
+    )
+
+
 def fetch_market_metrics():
     print("[1/4] 正在抓取美股核心行情、200日均线、QDII 场内 ETF 与权威估值数据...")
     prev_market = load_previous_market()
@@ -552,26 +597,61 @@ def fetch_market_metrics():
     fg_cn, fg_en = classify_fear_greed(fg_score)
     backtest_res = compute_real_backtest(vix_latest, sp_ma_dev, prev_market.get("backtest"))
 
-    # 权威机构估值核验基准
+    # 权威机构估值核验基准 + FRED 实时利率数据
+    prev_dates = prev_market.get("fieldDates") if isinstance(prev_market.get("fieldDates"), dict) else {}
+
+    def prev_macro(key, default_val, default_date):
+        val = prev_market.get(key)
+        d = prev_dates.get(key)
+        if isinstance(val, (int, float)) and math.isfinite(val):
+            return float(val), str(d) if d else default_date
+        return float(default_val), default_date
+
+    fb_dgs10, fb_dgs10_date = prev_macro(
+        "bondYield10y", VERIFIED_BENCHMARKS["bondYield10y"], VERIFIED_DATES["bondYield10y"]
+    )
+    fb_t10y2y, fb_t10y2y_date = prev_macro(
+        "yieldCurve", VERIFIED_BENCHMARKS["yieldCurve"], VERIFIED_DATES["yieldCurve"]
+    )
+    bond_yield_10y, dgs10_date, dgs10_src = fetch_fred_latest("DGS10", fb_dgs10, fb_dgs10_date)
+    yield_curve, t10y2y_date, t10y2y_src = fetch_fred_latest("T10Y2Y", fb_t10y2y, fb_t10y2y_date)
+
     forward_pe_sp = VERIFIED_BENCHMARKS["forwardPE_sp500"]
     forward_pe_ndx = VERIFIED_BENCHMARKS["forwardPE_nasdaq"]
     cape = VERIFIED_BENCHMARKS["cape"]
     buffett = VERIFIED_BENCHMARKS["buffett"]
-    yield_curve = VERIFIED_BENCHMARKS["yieldCurve"]
+    pmi = VERIFIED_BENCHMARKS["pmi"]
+
+    fg_obs_date = last_trade_date if ("API" in fg_source or "镜像" in fg_source) else VERIFIED_DATE
+    field_dates = {
+        "indices": last_trade_date,
+        "vix": observed_date(vix_series) or last_trade_date,
+        "fearGreed": fg_obs_date,
+        "bondYield10y": dgs10_date,
+        "yieldCurve": t10y2y_date,
+        "forwardPE_sp500": VERIFIED_DATES["forwardPE_sp500"],
+        "forwardPE_nasdaq": VERIFIED_DATES["forwardPE_nasdaq"],
+        "cape": VERIFIED_DATES["cape"],
+        "buffett": VERIFIED_DATES["buffett"],
+        "pmi": VERIFIED_DATES["pmi"],
+    }
 
     print("[2/4] 最新核验行情汇总:")
     print(f"  • S&P 500: {sp_latest:.2f} (200MA: {sp_200ma:.2f}, 偏离度: {sp_ma_dev:+.2f}%) [源: S&P Dow Jones]")
     print(f"  • 纳斯达克100: {ndx_latest:.2f} (200MA: {ndx_200ma:.2f}, 偏离度: {ndx_ma_dev:+.2f}%) [源: Nasdaq]")
     print(f"  • VIX: {vix_latest:.2f} (50MA: {vix_50ma:.2f}) [源: CBOE]")
     print(f"  • CNN 恐惧与贪婪指数: {fg_score}/100 ({fg_cn} {fg_en}) [源: {fg_source}]")
-    print(f"  • 标普500 前瞻 P/E: {forward_pe_sp}x [源: FactSet Earnings Insight, {VERIFIED_DATE}]")
+    print(f"  • 标普500 前瞻 P/E: {forward_pe_sp}x [源: FactSet Earnings Insight, {field_dates['forwardPE_sp500']}]")
     print(
         f"  • 纳指100 前瞻 P/E: {forward_pe_ndx}x ({describe_nasdaq_pe(forward_pe_ndx)}) "
-        f"[源: MacroMicro / Yardeni, {VERIFIED_DATE}]"
+        f"[源: MacroMicro / Yardeni, {field_dates['forwardPE_nasdaq']}]"
     )
     print(
-        f"  • Shiller CAPE: {cape} | 巴菲特指标: {buffett}% | 10Y-2Y利差: {yield_curve:+.2f}% "
-        f"({VERIFIED_DATE} 核验)"
+        f"  • Shiller CAPE: {cape} ({field_dates['cape']}) | 巴菲特指标: {buffett}% ({field_dates['buffett']})"
+    )
+    print(
+        f"  • 10Y美债: {bond_yield_10y:.2f}% ({dgs10_date}) | 10Y-2Y利差: {yield_curve:+.2f}% ({t10y2y_date}) | "
+        f"PMI: {pmi:.1f} ({field_dates['pmi']})"
     )
     print(
         f"  • history60d: {len(history60d)} 个交易日 | 回测样本: {backtest_res['sampleCount']} 日"
@@ -584,6 +664,7 @@ def fetch_market_metrics():
         "indexCloseVerified": observed_date(sp_series) == expected_session,
         "freshUntil": next_close if observed_date(sp_series) == expected_session else None,
         "coreCloseDates": dict(zip(CORE_KEYS, (observed_date(sp_series), observed_date(ndx_series), observed_date(vix_series)))),
+        "fieldDates": field_dates,
         "sp500": round(sp_latest, 1),
         "sp500_200ma": round(sp_200ma, 1),
         "nasdaq": round(ndx_latest, 1),
@@ -597,6 +678,8 @@ def fetch_market_metrics():
         "forwardPE": forward_pe_sp,  # 兼容字段
         "cape": cape,
         "buffett": buffett,
+        "bondYield10y": bond_yield_10y,
+        "pmi": pmi,
         "ma200dev": round(sp_ma_dev, 1),
         "ma200dev_nasdaq": round(ndx_ma_dev, 1),
         "tlt": None if etf_quotes["tlt"]["stale"] else etf_quotes["tlt"]["close"],
@@ -615,11 +698,13 @@ def fetch_market_metrics():
         "sources": {
             "vix": "CBOE (芝加哥期权交易所)",
             "fearGreed": fg_source,
-            "forwardPE_sp500": f"FactSet Earnings Insight ({VERIFIED_DATE} 核验)",
-            "forwardPE_nasdaq": f"MacroMicro / Yardeni Research ({VERIFIED_DATE} 核验)",
-            "cape": f"Robert Shiller / Multpl ({VERIFIED_DATE} 核验)",
-            "buffett": f"美联储 FRED / MacroMicro (Wilshire 5000 / GDP, {VERIFIED_DATE} 核验)",
-            "yieldCurve": f"美联储 FRED T10Y2Y ({VERIFIED_DATE} 核验)",
+            "forwardPE_sp500": f"FactSet Earnings Insight ({field_dates['forwardPE_sp500']} 核验)",
+            "forwardPE_nasdaq": f"MacroMicro / Yardeni Research ({field_dates['forwardPE_nasdaq']} 核验)",
+            "cape": f"Robert Shiller / Multpl ({field_dates['cape']} 核验)",
+            "buffett": f"美联储 FRED / MacroMicro (Wilshire 5000 / GDP, {field_dates['buffett']} 核验)",
+            "bondYield10y": dgs10_src,
+            "yieldCurve": t10y2y_src,
+            "pmi": f"ISM 制造业 PMI ({field_dates['pmi']} 核验)",
         },
     }
 
@@ -1057,6 +1142,10 @@ def main():
     print(
         f"• 标普前瞻P/E: {data['forwardPE_sp500']}x | 纳指前瞻P/E: {data['forwardPE_nasdaq']}x | "
         f"CAPE: {data['cape']} | 巴菲特指标: {data['buffett']}%"
+    )
+    print(
+        f"• 10Y美债: {data.get('bondYield10y', 'N/A')}% | 10Y-2Y利差: {data.get('yieldCurve', 'N/A')}% | "
+        f"PMI: {data.get('pmi', 'N/A')}"
     )
     if alert_triggered:
         print(f"• 极值预警: 🚨 {'；'.join(alert_reasons)}")

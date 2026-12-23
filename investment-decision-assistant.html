@@ -1,8 +1,9 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="美股指数定投决策助手：多因子量化信号、20年真实日线回测、标普/纳指200MA交互图与QDII溢价防坑终端">
   <title>美股指数定投决策助手</title>
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   <style>
@@ -366,8 +367,8 @@
         </div>
         <div class="p-3 rounded border border-[var(--border)] text-center">
           <div class="text-[var(--muted-foreground)]">美国 10 年期国债收益率</div>
-          <div class="text-xl font-bold font-mono mt-1" id="erpBondYield">4.40%</div>
-          <div class="text-[10px] text-[var(--muted-foreground)]">无风险机会成本基准</div>
+          <div class="text-xl font-bold font-mono mt-1" id="erpBondYield">--</div>
+          <div class="text-[10px] text-[var(--muted-foreground)]" id="erpBondCaption">FRED DGS10 无风险基准</div>
         </div>
         <div class="p-3 rounded border border-[var(--border)] text-center">
           <div class="text-[var(--muted-foreground)]">当前股权风险溢价 (ERP)</div>
@@ -760,13 +761,14 @@
 
     <!-- Script Automation Guide -->
     <div class="card p-4">
-      <div class="text-sm font-semibold mb-2">⚡ 后台定时自动同步配置指南（Windows / 服务器）</div>
+      <div class="text-sm font-semibold mb-2">⚡ 自动同步与极值推送配置指南</div>
       <div class="text-xs text-[var(--muted-foreground)] space-y-2">
-        <p>数据同步脚本已就绪：<code class="px-1.5 py-0.5 rounded bg-[var(--content)] font-mono text-[var(--code-foreground)]">./sync_market_data.py</code></p>
+        <p>• <strong>在线版访客（推荐，零本地环境）</strong>：Fork 本项目仓库到自己的 GitHub，在仓库 <code class="px-1 py-0.5 rounded bg-[var(--content)] font-mono text-[var(--code-foreground)]">Settings → Secrets and variables → Actions</code> 中添加 <code class="px-1 py-0.5 rounded bg-[var(--content)] font-mono text-[var(--code-foreground)]">WEBHOOK_URL</code>（可选 <code class="px-1 py-0.5 rounded bg-[var(--content)] font-mono text-[var(--code-foreground)]">WEBHOOK_CHANNEL</code>），Actions 将在每个美股交易日收盘后自动同步并仅在命中极值时推送。</p>
+        <p>• <strong>本地 / 服务器用户</strong>：在项目根目录运行脚本 <code class="px-1.5 py-0.5 rounded bg-[var(--content)] font-mono text-[var(--code-foreground)]">./sync_market_data.py</code>：</p>
         <div class="p-2.5 rounded bg-[var(--content)] border border-[var(--border)] font-mono text-xs overflow-x-auto text-[var(--code-foreground)]">
           python sync_market_data.py --alert-only --webhook "https://open.feishu.cn/open-apis/bot/v2/hook/YOUR_TOKEN"
         </div>
-        <p>• <strong>Windows 用户</strong>：在 Windows 任务计划程序（Task Scheduler）中新建任务，每天美股收盘（北京时间早上 05:00）运行上述命令，即可实现零服务器成本的无人值守全自动监控与极值报警。</p>
+        <p>可配合 Windows 任务计划程序或 cron 在美股收盘后定时执行，实现无人值守监控与报警。</p>
       </div>
     </div>
   </div>
@@ -922,8 +924,21 @@ const REAL_SYNC_DATA = {
   buffett: 224,            // FRED / MacroMicro (2026-12-04)
   ma200dev: -1.0,
   ma200dev_nasdaq: -4.5,
-  yieldCurve: 0.22,        // FRED T10Y2Y (2026-12-04)
-  pmi: 51.8,
+  yieldCurve: 0.17,        // FRED T10Y2Y (2026-12-22)
+  bondYield10y: 5.02,      // FRED DGS10 (2026-12-21)
+  pmi: 55.4,               // ISM 制造业 PMI (2026-11)
+  fieldDates: {
+    indices: '2026-12-04',
+    vix: '2026-12-04',
+    fearGreed: '2026-12-04',
+    bondYield10y: '2026-12-21',
+    yieldCurve: '2026-12-22',
+    forwardPE_sp500: '2026-12-04',
+    forwardPE_nasdaq: '2026-12-04',
+    cape: '2026-12-04',
+    buffett: '2026-12-04',
+    pmi: '2026-11'
+  },
   tlt: null,
   gld: null,
   etfQuotes: {
@@ -1018,9 +1033,18 @@ function makeSyncedSnapshot(src) {
     ma200dev_nasdaq: Number(src.ma200dev_nasdaq ?? -4.5),
     cape: Number(src.cape),
     buffett: Number(src.buffett),
-    pmi: Number(src.pmi ?? 51.8),
-    yieldCurve: Number(src.yieldCurve ?? 0.42),
+    bondYield10y: Number(src.bondYield10y ?? 5.02),
+    pmi: Number(src.pmi ?? 55.4),
+    yieldCurve: Number(src.yieldCurve ?? 0.17),
   };
+}
+
+function getFieldDate(key) {
+  const fd = MKT.fieldDates;
+  if (fd && fd[key]) return String(fd[key]);
+  if (key === 'indices' || key === 'vix' || key === 'fearGreed') return MKT.lastTradeDate || MKT.verifiedDate || '待核验';
+  if (key === 'bondYield10y' || key === 'yieldCurve' || key === 'pmi') return '待同步';
+  return MKT.verifiedDate || '待核验';
 }
 
 // MARKET DATA ENGINE (默认直接初始化为最新实盘快照，避免首屏闪现旧数据)
@@ -1044,27 +1068,51 @@ function isLiveMarketMode() {
 }
 
 // 综合评分算法 (0 = 极度恐慌/强烈加仓, 100 = 极度贪婪/强烈减仓)
-function compositeScore() {
-  const vixScore = MKT.vix < 12 ? 90 : MKT.vix < 15 ? 70 : MKT.vix < 20 ? 50 : MKT.vix < 25 ? 35 : MKT.vix < 35 ? 20 : 5;
-  const fgScore = MKT.fearGreed;
-  
+function getCompositeBreakdown() {
+  const vix = Number(MKT.vix);
+  const fg = Number(MKT.fearGreed);
+  const peSp = Number(MKT.forwardPE_sp500);
+  const peNdx = Number(MKT.forwardPE_nasdaq);
+  const cape = Number(MKT.cape);
+  const buff = Number(MKT.buffett);
+  const ma = Number(MKT.ma200dev);
+
+  const vixScore = vix < 12 ? 90 : vix < 15 ? 70 : vix < 20 ? 50 : vix < 25 ? 35 : vix < 35 ? 20 : 5;
+  const fgScore = fg;
+
   // 结合 标普前瞻PE 与 纳指科技前瞻PE 综合评估
-  const peSpScore = MKT.forwardPE_sp500 < 13 ? 8 : MKT.forwardPE_sp500 < 16 ? 22 : MKT.forwardPE_sp500 < 18 ? 38 : MKT.forwardPE_sp500 < 20 ? 52 : MKT.forwardPE_sp500 < 22 ? 65 : MKT.forwardPE_sp500 < 25 ? 80 : 92;
-  const peNdxScore = MKT.forwardPE_nasdaq < 16 ? 10 : MKT.forwardPE_nasdaq < 19 ? 25 : MKT.forwardPE_nasdaq < 22 ? 40 : MKT.forwardPE_nasdaq < 25 ? 60 : 80;
+  const peSpScore = peSp < 13 ? 8 : peSp < 16 ? 22 : peSp < 18 ? 38 : peSp < 20 ? 52 : peSp < 22 ? 65 : peSp < 25 ? 80 : 92;
+  const peNdxScore = peNdx < 16 ? 10 : peNdx < 19 ? 25 : peNdx < 22 ? 40 : peNdx < 25 ? 60 : 80;
   const peScore = Math.round(peSpScore * 0.5 + peNdxScore * 0.5);
 
-  const capeScore = MKT.cape < 15 ? 8 : MKT.cape < 20 ? 20 : MKT.cape < 25 ? 40 : MKT.cape < 30 ? 55 : MKT.cape < 35 ? 72 : 90;
-  const buffScore = MKT.buffett < 80 ? 10 : MKT.buffett < 110 ? 28 : MKT.buffett < 145 ? 48 : MKT.buffett < 175 ? 68 : 88;
-  const maScore = MKT.ma200dev < -15 ? 5 : MKT.ma200dev < -5 ? 20 : MKT.ma200dev < 5 ? 42 : MKT.ma200dev < 15 ? 62 : 85;
-  
-  return Math.round(
-    vixScore * 0.17 +
-    fgScore * 0.18 +
-    peScore * 0.20 +
-    capeScore * 0.15 +
-    buffScore * 0.14 +
-    maScore * 0.16
-  );
+  const capeScore = cape < 15 ? 8 : cape < 20 ? 20 : cape < 25 ? 40 : cape < 30 ? 55 : cape < 35 ? 72 : 90;
+  const buffScore = buff < 80 ? 10 : buff < 110 ? 28 : buff < 145 ? 48 : buff < 175 ? 68 : 88;
+  const maScore = ma < -15 ? 5 : ma < -5 ? 20 : ma < 5 ? 42 : ma < 15 ? 62 : 85;
+
+  const toneOf = s => (s <= 40 ? 'buy' : s <= 60 ? 'neutral' : 'caution');
+  const factors = [
+    { key: 'vix', name: 'VIX 波动率', weight: 0.17, rawDisplay: vix.toFixed(1), subScore: vixScore },
+    { key: 'fg', name: 'CNN 恐惧贪婪', weight: 0.18, rawDisplay: `${fg}/100`, subScore: fgScore },
+    { key: 'pe', name: '双前瞻 P/E', weight: 0.20, rawDisplay: `${peSp.toFixed(1)}x / ${peNdx.toFixed(1)}x`, subScore: peScore },
+    { key: 'cape', name: 'Shiller CAPE', weight: 0.15, rawDisplay: `${cape.toFixed(1)}x`, subScore: capeScore },
+    { key: 'buffett', name: '巴菲特指标', weight: 0.14, rawDisplay: `${buff}%`, subScore: buffScore },
+    { key: 'ma200', name: '200日均线偏离', weight: 0.16, rawDisplay: `${fmtSigned(ma, 1)}%`, subScore: maScore },
+  ].map(f => ({
+    ...f,
+    contrib: +(f.subScore * f.weight).toFixed(2),
+    tone: toneOf(f.subScore),
+  }));
+
+  const exactSum = +factors.reduce((acc, f) => acc + f.subScore * f.weight, 0).toFixed(2);
+  return {
+    factors,
+    exactSum,
+    score: Math.round(exactSum),
+  };
+}
+
+function compositeScore() {
+  return getCompositeBreakdown().score;
 }
 
 // ================================================================
@@ -1227,12 +1275,12 @@ function renderStrip() {
     closeStatus.ready || !live
       ? { label:'综合决策建议', value: `${cs}/100 · ${signal.short}`, color: signal.color, sub: live ? '多因子加权量化' : '🎛️ 沙盒推演模式' }
       : { label:'综合决策建议', value: '等待当前收盘', sub: closeStatus.text },
-    { label:'CNN 恐惧与贪婪', value: `${MKT.fearGreed} (${fgLabel})`, color: fgColor, sub: '源: CNN Business' },
-    { label:'VIX 恐慌指数', value: `${Number(MKT.vix).toFixed(1)} (${vixMeta.label})`, color: vixMeta.color, sub: '源: CBOE 芝加哥期权' },
+    { label:'CNN 恐惧与贪婪', value: `${MKT.fearGreed} (${fgLabel})`, color: fgColor, sub: `源: CNN Business · ${getFieldDate('fearGreed')}` },
+    { label:'VIX 恐慌指数', value: `${Number(MKT.vix).toFixed(1)} (${vixMeta.label})`, color: vixMeta.color, sub: `源: CBOE · ${getFieldDate('vix')}` },
     {
       label:'前瞻估值 P/E',
       valueHtml: `<span style="color:${spPeMeta.color}">${spPe}x(${spPeMeta.label})</span> <span class="text-[var(--muted-foreground)] font-normal">/</span> <span style="color:${ndxPeMeta.color}">${ndxPe}x(${ndxPeMeta.label})</span>`,
-      sub: '标普(FactSet) / 纳指(Yardeni)'
+      sub: `标普(FactSet)/纳指(Yardeni) · ${getFieldDate('forwardPE_sp500')}`
     },
     {
       label:'200日均线偏离',
@@ -1249,18 +1297,74 @@ function renderStrip() {
   ).join('');
   updateSyncBtnBadge();
   const timeEl = document.getElementById('headerTime');
-  if (timeEl) timeEl.textContent = (live ? '收盘基准: ' : '沙盒模式 · 收盘基准: ') +
-    (MKT.lastTradeDate || '未知') + ' · ' + closeStatus.text;
+  if (timeEl) timeEl.textContent = (live ? '指数收盘: ' : '沙盒模式 · 指数收盘: ') +
+    (MKT.lastTradeDate || '未知') + ' · ' + closeStatus.text + '（估值/宏观日期见各项标注）';
 }
 
 function getSignalBrief(s) {
-  if (s <= 15) return { short:'强烈加仓', full:'🟢 强烈加仓', emoji:'🟢', color:'var(--signal-strong-buy)', action:'strong_buy' };
-  if (s <= 30) return { short:'适度加仓', full:'🟢 适度加仓', emoji:'🟢', color:'var(--signal-buy)', action:'buy' };
-  if (s <= 45) return { short:'偏向加仓', full:'🟡 偏向加仓', emoji:'🟡', color:'var(--signal-lean-buy)', action:'lean_buy' };
-  if (s <= 55) return { short:'持有/定投', full:'⚪ 持有 / 正常定投', emoji:'⚪', color:'var(--signal-hold)', action:'hold' };
-  if (s <= 70) return { short:'偏向谨慎', full:'🟡 偏向谨慎', emoji:'🟡', color:'var(--signal-lean-sell)', action:'lean_sell' };
-  if (s <= 85) return { short:'适度减仓', full:'🔴 适度减仓', emoji:'🔴', color:'var(--signal-sell)', action:'sell' };
-  return { short:'强烈减仓', full:'🔴 强烈减仓', emoji:'🔴', color:'var(--signal-strong-sell)', action:'strong_sell' };
+  if (s <= 15) return {
+    short:'强烈加仓', full:'🟢 强烈加仓', emoji:'🟢', color:'var(--signal-strong-buy)', action:'strong_buy',
+    regime:'极度恐慌低估区',
+    dcaSummary:'极度恐慌低估，显著加码定投以低位收集筹码',
+    simHoldSummary:'当前处于极度恐慌低估区，不操作意味着可能错过历史级买点。',
+    simBuyWarning:'',
+    multiAssetSummary:'逆向增配',
+    pyramidMode:'execute',
+  };
+  if (s <= 30) return {
+    short:'适度加仓', full:'🟢 适度加仓', emoji:'🟢', color:'var(--signal-buy)', action:'buy',
+    regime:'恐慌偏低估区',
+    dcaSummary:'信号偏恐慌低估，适度加大定投额积累筹码',
+    simHoldSummary:'当前偏向加仓区间，不操作可能错过较好的分批入场窗口。',
+    simBuyWarning:'',
+    multiAssetSummary:'逆向增配',
+    pyramidMode:'execute',
+  };
+  if (s <= 45) return {
+    short:'偏向加仓', full:'🟡 偏向加仓', emoji:'🟡', color:'var(--signal-lean-buy)', action:'lean_buy',
+    regime:'偏悲观配置区',
+    dcaSummary:'信号偏谨慎悲观，略微上调定投倍率逢低吸纳',
+    simHoldSummary:'当前偏向加仓区间，保持定投并适度加码更为合适。',
+    simBuyWarning:'',
+    multiAssetSummary:'均衡偏进攻',
+    pyramidMode:'execute',
+  };
+  if (s <= 55) return {
+    short:'持有/定投', full:'⚪ 持有 / 正常定投', emoji:'⚪', color:'var(--signal-hold)', action:'hold',
+    regime:'中性区间',
+    dcaSummary:'信号处于中性区间，按基础金额纪律定投即可',
+    simHoldSummary:'当前信号处于中性区间，维持现有策略是合理的选择。',
+    simBuyWarning:'',
+    multiAssetSummary:'中性持有',
+    pyramidMode:'execute',
+  };
+  if (s <= 70) return {
+    short:'偏向谨慎', full:'🟡 偏向谨慎', emoji:'🟡', color:'var(--signal-lean-sell)', action:'lean_sell',
+    regime:'偏向谨慎区间',
+    dcaSummary:'信号偏向谨慎，略微下调定投倍率、控制新增节奏',
+    simHoldSummary:'当前信号偏向谨慎，不追加大额资金、持有现有底仓是合理的选择。',
+    simBuyWarning:'当前信号处于偏向谨慎区间（总分受长期估值拖累），此时一次性大额追加的风险回报比一般。若仍想投入，建议仅按纪律定投或分 3-6 个月逐步买入。',
+    multiAssetSummary:'谨慎防守',
+    pyramidMode:'observe',
+  };
+  if (s <= 85) return {
+    short:'适度减仓', full:'🔴 适度减仓', emoji:'🔴', color:'var(--signal-sell)', action:'sell',
+    regime:'偏高估贪婪区',
+    dcaSummary:'信号偏贪婪高估，下调定投倍率并保留防守现金',
+    simHoldSummary:'当前处于偏高估贪婪区，不操作（不再追高）比盲目加仓更稳妥，可考虑逢高适度兑现部分利润。',
+    simBuyWarning:'当前信号处于偏高估贪婪区，此时追加投入的风险回报比不佳。建议暂缓大额买入，如必须投入请分 6 个月以上极小仓平滑。',
+    multiAssetSummary:'防御降温',
+    pyramidMode:'observe',
+  };
+  return {
+    short:'强烈减仓', full:'🔴 强烈减仓', emoji:'🔴', color:'var(--signal-strong-sell)', action:'strong_sell',
+    regime:'极度贪婪高估区',
+    dcaSummary:'信号极度贪婪，降至最低定投倍率并严控追高风险',
+    simHoldSummary:'当前处于极度贪婪高估区，切忌追高，建议分批减持部分风险敞口并转入短债现金。',
+    simBuyWarning:'当前信号处于极度贪婪高估区，严禁一次性追高！建议暂缓新增投入，等待情绪与估值回落。',
+    multiAssetSummary:'防御降温',
+    pyramidMode:'observe',
+  };
 }
 
 // ================================================================
@@ -1285,8 +1389,8 @@ function runSimulation() {
         <div class="text-3xl mb-2">⏸️</div>
         <div class="text-base font-bold mb-2">你选择了"不操作"</div>
         <div class="text-sm text-[var(--muted-foreground)] max-w-lg mx-auto mb-4">
-          当前市场综合信号为 <strong style="color:${signal.color}">${signal.full}</strong>（得分 ${cs}/100）。
-          ${cs <= 40 ? '当前信号偏向买入区间，不操作意味着你可能会错过一个较好的入场时机。' : cs >= 65 ? '当前信号偏向谨慎区间，不操作（持有现有仓位）是合理的选择。' : '当前信号处于中性区间，维持现有策略是合理的选择。'}
+          当前市场综合信号为 <strong style="color:${signal.color}">${signal.full}</strong>（得分 ${cs}/100 · ${signal.regime}）。
+          ${signal.simHoldSummary}
         </div>
         <div class="text-sm font-semibold mb-3">如果你有闲置资金，当前市场环境下买入 ${tName} 的历史参考：</div>
         ${buildDistCards(d6, d1, amount, tName)}
@@ -1310,7 +1414,7 @@ function runSimulation() {
         <div class="p-3 rounded-lg border-2 mb-3" style="border-color: var(--error); background: ${tintBg('var(--error)', 10)};">
           <div class="text-sm font-bold" style="color: var(--error);">🚨 警告：当前信号不支持减仓</div>
           <div class="text-xs text-[var(--muted-foreground)] mt-1">
-            综合得分 ${cs}/100 处于${d6.label}区间。历史回测显示，在此区间卖出后：
+            综合得分 ${cs}/100 处于<strong>${signal.regime}</strong>。历史回测显示，在此区间卖出后：
             <ul class="mt-1 ml-4 list-disc space-y-0.5">
               <li>6个月后 ${tName} 上涨概率 <strong>${d6.wr}%</strong>，平均变动 <strong>${fmtSigned(d6.avg, 1)}%</strong></li>
               <li>1年后上涨概率 <strong>${d1.wr}%</strong>，平均变动 <strong>${fmtSigned(d1.avg, 1)}%</strong></li>
@@ -1321,7 +1425,7 @@ function runSimulation() {
         </div>` : `
         <div class="p-3 rounded-lg border mb-3" style="border-color: var(--border);">
           <div class="text-sm text-[var(--muted-foreground)]">
-            当前信号处于${d6.label}区间，适度减仓在策略上是合理的。但请注意：
+            当前信号处于<strong>${signal.regime}</strong>，适度减仓在策略上是合理的。但请注意：
             <ul class="mt-1 ml-4 list-disc space-y-0.5">
               <li>减仓不等于清仓，建议保留至少 70% 核心仓位</li>
               <li>减仓后的资金建议暂存货币基金，等待信号回落后再加仓</li>
@@ -1349,8 +1453,7 @@ function runSimulation() {
       ${!matchSignal ? `
       <div class="p-3 rounded-lg border-2 mb-3" style="border-color: var(--signal-lean-sell); background: ${tintBg('var(--signal-lean-sell)', 10)};">
         <div class="text-xs text-[var(--muted-foreground)]">
-          ⚠️ 当前信号处于${d6.label}区间（偏贪婪），此时追加投入的风险回报比不佳。
-          如果你仍想投入，建议分 3-6 个月逐步买入，而非一次性投入。
+          ⚠️ ${signal.simBuyWarning}
         </div>
       </div>` : ''}
 
@@ -1383,7 +1486,7 @@ function buildLumpVsDcaCard(d1, amt, tName, cs) {
     ? `当前处于恐慌低估区（得分 ${cs}/100），市场随时可能快速修复。历史回测中，<strong>立即买入/大比例先行</strong>在1年期收益率上显著跑赢分批定投（${fmtSigned(lumpAvg, 1)}% vs ${fmtSigned(dcaAvg, 1)}%）。建议采用“<strong>先打入 50%~60% 底仓 + 剩余分 3 个月金字塔补齐</strong>”。`
     : cs <= 55
     ? `当前处于中性区间（得分 ${cs}/100），一次性买入与分批定投胜率接近。若单笔资金超过年收入的 30%，建议<strong>分 6 个月定投</strong>以换取更低的最大回撤（${fmtSigned(dcaWorst, 1)}% vs ${fmtSigned(lumpWorst, 1)}%）。`
-    : `当前处于偏高估/贪婪区间（得分 ${cs}/100），直接一把梭哈的短期回撤风险较大。强烈建议<strong>分 6 个月以上分批建仓</strong>，将最差情境回撤从 ${fmtSigned(lumpWorst, 1)}% 压缩至 ${fmtSigned(dcaWorst, 1)}%。`;
+    : `当前处于<strong>${getSignalBrief(cs).regime}</strong>（得分 ${cs}/100），直接一把梭哈的短期回撤风险较大。强烈建议<strong>分 6 个月以上分批建仓</strong>，将最差情境回撤从 ${fmtSigned(lumpWorst, 1)}% 压缩至 ${fmtSigned(dcaWorst, 1)}%。`;
 
   const badgeColor = preferLump ? 'var(--success)' : 'var(--primary)';
   return `
@@ -2054,6 +2157,43 @@ function renderAdvisor() {
          🎛️ 沙盒区间参考：当前推演区间对应标普 1 年历史上涨比例约 <strong class="font-mono" style="color:${wColor}">${d1.wr}%</strong>（均值 <strong class="font-mono">${fmtSigned(d1.avg, 1)}%</strong>）。
        </div>`;
 
+  const breakdown = getCompositeBreakdown();
+  const lowFactors = breakdown.factors.filter(f => f.subScore <= 49).map(f => f.name);
+  const highFactors = breakdown.factors.filter(f => f.subScore >= 70).map(f => f.name);
+  const attributionParts = [];
+  if (lowFactors.length) attributionParts.push(`${lowFactors.join('、')}偏低/偏中性`);
+  if (highFactors.length) attributionParts.push(`${highFactors.join('、')}处于高位`);
+  const attributionText = attributionParts.length
+    ? `${attributionParts.join('，而 ')}，加权合计 ${breakdown.exactSum.toFixed(2)} 分（四舍五入为 ${cs}，${signal.regime}）。`
+    : `六项因子加权合计 ${breakdown.exactSum.toFixed(2)} 分（四舍五入为 ${cs}，${signal.regime}）。`;
+  const breakdownHtml = `
+    <div class="mb-4 p-3.5 rounded-lg border border-[var(--border)] bg-[var(--content)] text-xs">
+      <div class="flex items-center justify-between flex-wrap gap-2 mb-2.5">
+        <div class="font-semibold text-[var(--foreground)]">🔍 综合得分 6 因子拆解</div>
+        <div class="font-mono text-[11px] text-[var(--muted-foreground)]">加权合计 <strong class="text-[var(--foreground)]">${breakdown.exactSum.toFixed(2)}</strong> → 显示 <strong style="color:${signal.color}">${cs}/100</strong></div>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-x-5 gap-y-2">
+        ${breakdown.factors.map(f => {
+          const barColor = f.tone === 'buy' ? 'var(--success)' : f.tone === 'neutral' ? 'var(--warning)' : 'var(--error)';
+          const barPct = Math.max(2, Math.min(100, f.subScore));
+          return `
+            <div class="space-y-1">
+              <div class="flex items-center justify-between gap-2 text-[11px]">
+                <span class="font-medium text-[var(--foreground)] truncate">${f.name} <span class="text-[var(--muted-foreground)] font-mono">${Math.round(f.weight * 100)}%</span></span>
+                <span class="font-mono whitespace-nowrap text-[var(--muted-foreground)]">${f.rawDisplay} · 子分 <strong style="color:${barColor}">${f.subScore}</strong> · 贡献 <strong class="text-[var(--foreground)]">${f.contrib.toFixed(2)}</strong></span>
+              </div>
+              <div class="h-1.5 w-full rounded-full overflow-hidden bg-[var(--card)] border border-[var(--border)]">
+                <div class="h-full rounded-full" style="width:${barPct}%;background:${barColor};"></div>
+              </div>
+            </div>`;
+        }).join('')}
+      </div>
+      <div class="mt-2.5 pt-2 border-t border-[var(--border)] text-[11px] text-[var(--muted-foreground)] leading-relaxed">
+        💡 归因说明：${attributionText}
+      </div>
+    </div>
+  `;
+
   const main = document.getElementById('mainRecommendation');
   main.innerHTML = !closeStatus.ready ? '' : `
     <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-center mb-4">
@@ -2063,7 +2203,7 @@ function renderAdvisor() {
       <div class="md:col-span-7 text-center md:text-left">
         <div class="text-xs text-[var(--muted-foreground)] uppercase tracking-widest mb-1">当前综合操作建议</div>
         <div class="text-2xl sm:text-3xl font-black mb-1" style="color:${signal.color}">${signal.full}</div>
-        <div class="text-sm text-[var(--muted-foreground)] mb-3">综合得分 <strong class="font-mono text-[var(--foreground)]">${cs}/100</strong> · 信号区间: <strong>${d6.label}</strong>（0=极度恐慌买点，100=极度贪婪卖点）</div>
+        <div class="text-sm text-[var(--muted-foreground)] mb-3">综合得分 <strong class="font-mono text-[var(--foreground)]">${cs}/100</strong> · 信号区间: <strong>${signal.regime}</strong>（0=极度恐慌买点，100=极度贪婪卖点）</div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
           <div class="p-2.5 rounded-lg border border-[var(--border)] text-center">
             <div class="text-[11px] text-[var(--muted-foreground)] mb-0.5">建议操作量</div>
@@ -2077,6 +2217,7 @@ function renderAdvisor() {
         ${backtestNoteHtml}
       </div>
     </div>
+    ${breakdownHtml}
   `;
 
   if (!closeStatus.ready) main.textContent = closeStatus.text + '。暂不显示当前操作建议。';
@@ -2151,13 +2292,13 @@ function renderAdvisor() {
   };
 
   const translations = [
-    { name: 'VIX 波动率指数', source: 'CBOE 芝加哥期权交易所', value: vix.toFixed(1), translate: vixMeta.text, signal: vixMeta.sig, color: vixMeta.col },
-    { name: 'CNN 恐惧与贪婪指数', source: `CNN Business (当前值: ${fg})`, value: `${fg}/100 (${fgLabel})`, translate: fgMeta.text, signal: fgMeta.sig, color: fgMeta.col },
-    { name: '标普500 前瞻 P/E', source: 'FactSet Earnings Insight', value: `${peSp.toFixed(1)}x`, translate: peSpMeta.text, signal: peSpMeta.sig, color: peSpMeta.col },
-    { name: '纳指100 / 科技股 前瞻 P/E', source: 'Yardeni Research 科技板块估值库', value: `${peNdx.toFixed(1)}x (${peNdxTag})`, translate: peNdxMeta.text, signal: peNdxMeta.sig, color: peNdxMeta.col },
-    { name: 'Shiller CAPE 周期调整PE', source: 'Robert Shiller (耶鲁大学)', value: `${cape.toFixed(1)}x`, translate: capeMeta.text, signal: capeMeta.sig, color: capeMeta.col },
-    { name: '巴菲特指标 (市值/GDP)', source: '美联储 FRED (Wilshire 5000/GDP)', value: `${buff}%`, translate: buffMeta.text, signal: buffMeta.sig, color: buffMeta.col },
-    { name: '200日均线偏离度', source: 'S&P / Nasdaq 200日均线', value: `标普 ${fmtSigned(maDev, 1)}% / 纳指 ${fmtSigned(ndxMaDev, 1)}%`, translate: maMeta.text, signal: maMeta.sig, color: maMeta.col },
+    { name: 'VIX 波动率指数', source: `CBOE 芝加哥期权交易所 · ${getFieldDate('vix')}`, value: vix.toFixed(1), translate: vixMeta.text, signal: vixMeta.sig, color: vixMeta.col },
+    { name: 'CNN 恐惧与贪婪指数', source: `CNN Business · ${getFieldDate('fearGreed')}`, value: `${fg}/100 (${fgLabel})`, translate: fgMeta.text, signal: fgMeta.sig, color: fgMeta.col },
+    { name: '标普500 前瞻 P/E', source: `FactSet Earnings Insight · ${getFieldDate('forwardPE_sp500')}`, value: `${peSp.toFixed(1)}x`, translate: peSpMeta.text, signal: peSpMeta.sig, color: peSpMeta.col },
+    { name: '纳指100 / 科技股 前瞻 P/E', source: `MacroMicro / Yardeni · ${getFieldDate('forwardPE_nasdaq')}`, value: `${peNdx.toFixed(1)}x (${peNdxTag})`, translate: peNdxMeta.text, signal: peNdxMeta.sig, color: peNdxMeta.col },
+    { name: 'Shiller CAPE 周期调整PE', source: `Robert Shiller / Multpl · ${getFieldDate('cape')}`, value: `${cape.toFixed(1)}x`, translate: capeMeta.text, signal: capeMeta.sig, color: capeMeta.col },
+    { name: '巴菲特指标 (市值/GDP)', source: `美联储 FRED / MacroMicro · ${getFieldDate('buffett')}`, value: `${buff}%`, translate: buffMeta.text, signal: buffMeta.sig, color: buffMeta.col },
+    { name: '200日均线偏离度', source: `S&P / Nasdaq 200MA · ${getFieldDate('indices')}`, value: `标普 ${fmtSigned(maDev, 1)}% / 纳指 ${fmtSigned(ndxMaDev, 1)}%`, translate: maMeta.text, signal: maMeta.sig, color: maMeta.col },
   ];
 
   document.getElementById('indicatorTranslations').innerHTML = `
@@ -2317,8 +2458,7 @@ function calcSmartDCA() {
         <span style="color:${diff>=0?'var(--success)':'var(--signal-lean-sell)'}">（${diff>=0?'比基础多投':'比基础少投'} ¥${Math.abs(diff).toFixed(2)}万 · ${Number(diffPct)>0?'+':''}${diffPct}%）</span>
       </div>
       <div class="text-xs text-[var(--muted-foreground)] mt-2">
-        当前信号 <span style="color:${signal.color}">${signal.full}</span>（${cs}/100）→ 
-        ${cs <= 40 ? '信号偏恐慌，增加投入可在低位积累更多筹码' : cs >= 65 ? '信号偏贪婪，减少投入降低追高风险' : '信号中性，按基础金额定投'}
+        当前信号 <span style="color:${signal.color}">${signal.full}</span>（${cs}/100 · ${signal.regime}）→ ${signal.dcaSummary}
       </div>
     </div>
 
@@ -2769,8 +2909,8 @@ const PRESETS = {
 };
 
 function renderCycleClock() {
-  const pmi = Number(MKT.pmi ?? 51.8);
-  const yc = Number(MKT.yieldCurve ?? 0.42);
+  const pmi = Number(MKT.pmi ?? 55.4);
+  const yc = Number(MKT.yieldCurve ?? 0.17);
   const cs = compositeScore();
   // 基于 PMI、收益率曲线斜率及市场温度推导当前所处宏观象限
   let activeIdx = 1; // 默认扩张期
@@ -2788,7 +2928,7 @@ function renderCycleClock() {
 
   const metaEl = document.getElementById('cycleMacroMeta');
   if (metaEl) {
-    metaEl.textContent = `当前宏观基准 · 美国制造业 PMI: ${pmi.toFixed(1)} · 10Y-2Y 国债利差: ${fmtSigned(yc, 2)}% · 综合信号得分: ${cs}/100`;
+    metaEl.textContent = `当前宏观基准 · ISM 制造业 PMI: ${pmi.toFixed(1)} (${getFieldDate('pmi')}) · 10Y-2Y 国债利差: ${fmtSigned(yc, 2)}% (FRED ${getFieldDate('yieldCurve')}) · 综合信号得分: ${cs}/100`;
   }
 
   document.getElementById('cycleClockGrid').innerHTML = quadrants.map((q, idx) => {
@@ -2857,11 +2997,15 @@ function updateDynamicMarketCopy() {
 
   const pyrIntro = document.getElementById('pyrIntroDesc');
   if (pyrIntro) {
+    const cs = compositeScore();
+    const signal = getSignalBrief(cs);
     const fgLabel = getFgLabel(MKT.fearGreed);
     const vixStr = Number(MKT.vix).toFixed(1);
-    const toneHint = MKT.fearGreed <= 30 || MKT.vix >= 25
-      ? `当前处于${fgLabel}波动窗口（CNN 恐惧贪婪 ${MKT.fearGreed}，VIX ${vixStr}），左侧加仓最大的障碍是“怕买完还继续跌”。通过量化分批挂单金字塔，越跌买入折扣越大，将不确定性转化为机械化买入纪律。`
-      : `当前市场情绪为「${fgLabel}」（CNN 恐惧贪婪 ${MKT.fearGreed}，VIX ${vixStr}）。可提前规划回调阶梯限价单，先小仓试探或等待回撤触发分批建仓，避免盲目一次性追高。`;
+    const toneHint = cs <= 45 || MKT.vix >= 25
+      ? `当前处于${signal.regime}（综合得分 ${cs}/100，CNN ${MKT.fearGreed} ${fgLabel}，VIX ${vixStr}），左侧加仓最大的障碍是“怕买完还继续跌”。通过量化分批挂单金字塔，越跌买入折扣越大，将不确定性转化为机械化买入纪律。`
+      : cs > 55
+      ? `当前综合信号为「${signal.short}」（得分 ${cs}/100；虽 CNN ${MKT.fearGreed} 为${fgLabel}，但长期估值偏高）。第 1 批仅作轻仓观察，优先预埋回调限价单等待回撤触发，避免现价重仓追高。`
+      : `当前综合信号为「${signal.short}」（得分 ${cs}/100，CNN ${MKT.fearGreed} ${fgLabel}，VIX ${vixStr}）。可按计划执行底仓并提前规划回调阶梯限价单，将波动转化为纪律优势。`;
     pyrIntro.textContent = toneHint;
   }
 
@@ -3120,6 +3264,7 @@ function calcMultiAsset() {
   const isTilt = document.getElementById('dynamicTiltCheck').checked;
   const model = ASSET_MODELS[modelKey] || ASSET_MODELS.allweather;
   const cs = compositeScore();
+  const signal = getSignalBrief(cs);
 
   let tiltShift = 0;
   let tiltNotice = '';
@@ -3129,14 +3274,17 @@ function calcMultiAsset() {
     if (cs <= 35 || MKT.vix >= 30) {
       tiltShift = 10;
       tiltColor = 'var(--success)';
-      tiltNotice = `🔥 <strong>逆向增配窗口开启（当前VIX: ${Number(MKT.vix).toFixed(1)}, 得分: ${cs}）</strong>：美股进入历史级恐慌低估区，避险资产（黄金/美债）相对高位。系统已自动将股票权重<strong>上调 +${tiltShift}%</strong>，分批从国债/黄金抽调资金抄底股票，锁定未来反弹超额收益！`;
-    } else if (cs >= 70) {
+      tiltNotice = `🔥 <strong>逆向增配窗口开启（${signal.full} · 得分: ${cs}, VIX: ${Number(MKT.vix).toFixed(1)}）</strong>：美股进入历史级恐慌低估区，避险资产（黄金/美债）相对高位。系统已自动将股票权重<strong>上调 +${tiltShift}%</strong>，分批从国债/黄金抽调资金抄底股票，锁定未来反弹超额收益！`;
+    } else if (cs >= 71) {
       tiltShift = -10;
+      tiltColor = 'var(--error)';
+      tiltNotice = `⚠️ <strong>防御降温倾斜开启（${signal.full} · 得分: ${cs}）</strong>：美股进入高估贪婪区，潜在回撤显著增大。系统已自动将股票权重<strong>下调 ${tiltShift}%</strong>，将盈利转移至高息美元超短债现金（SGOV/BIL）或黄金避险。`;
+    } else if (cs >= 56) {
       tiltColor = 'var(--signal-lean-sell)';
-      tiltNotice = `⚠️ <strong>防御降温倾斜开启（当前得分: ${cs}）</strong>：美股进入高估贪婪区，潜在回撤显著增大。系统已自动将股票权重<strong>下调 ${tiltShift}%</strong>，将盈利转移至高息美元超短债现金（SGOV/BIL）或黄金避险。`;
+      tiltNotice = `🟡 <strong>${signal.multiAssetSummary}（${signal.full} · 得分: ${cs}）</strong>：长期估值偏高，建议保持基准底仓并留足防守现金/短债，暂不激进加配股票权重，等待信号回落后再增配。`;
     } else {
       tiltColor = 'var(--primary)';
-      tiltNotice = `⚪ <strong>当前处于中性周期（得分: ${cs}）</strong>：市场无极端泡沫或危机，保持标准基准配置比例即可，稳健获取复利。`;
+      tiltNotice = `⚪ <strong>${signal.multiAssetSummary}（${signal.full} · 得分: ${cs}）</strong>：市场处于中性区间，无极端泡沫或危机，保持标准基准配置比例即可，稳健获取复利。`;
     }
   }
 
@@ -3328,7 +3476,7 @@ function simulateSendAlert() {
   const statusLine = hits.length > 0 ? `触发规则: ${hits.join(' / ')}` : '当前未命中极值阈值（本次为手动模拟测试）';
 
   if (url) {
-    alert(`🚀 已生成模拟推送预览！\n目标通道: ${channel.toUpperCase()}\n目标地址: ${url.substring(0, 42)}${url.length > 42 ? '...' : ''}\n内容: [${sg.full}] 综合得分 ${cs}/100\n${statusLine}\n\n提示：真实后台推送请运行 python d:\\OS\\sync_market_data.py --webhook "<URL>"`);
+    alert(`🚀 已生成模拟推送预览！\n目标通道: ${channel.toUpperCase()}\n目标地址: ${url.substring(0, 42)}${url.length > 42 ? '...' : ''}\n内容: [${sg.full}] 综合得分 ${cs}/100\n${statusLine}\n\n提示：线上自动推送请 Fork 仓库并在 GitHub Secrets 配置 WEBHOOK_URL；本地推送请运行 python sync_market_data.py --webhook "<URL>"`);
   } else {
     alert(`💡 模拟推送预览就绪！\n目标通道: ${channel.toUpperCase()}\n${statusLine}\n未填写真实 Webhook URL，已在右侧卡片中展示完整推送样式。`);
   }
@@ -3376,7 +3524,10 @@ function calcPyramid(skipSave = false) {
     ? Number(MKT.nasdaq_200ma || (curPrice / (1 + (Number(MKT.ma200dev) || 0) / 100)))
     : Number(MKT.sp500_200ma || (curPrice / (1 + (Number(MKT.ma200dev) || 0) / 100)));
   const tName = isNasdaq ? '纳斯达克 100' : 'S&P 500';
-  const isFearZone = compositeScore() <= 40;
+  const cs = compositeScore();
+  const signal = getSignalBrief(cs);
+  const isFearZone = cs <= 45;
+  const isCautionZone = signal.pyramidMode === 'observe';
 
   let tiers = [];
   if (strategy === 'balanced') {
@@ -3398,6 +3549,14 @@ function calcPyramid(skipSave = false) {
       { name: '第 3 批 (深幅加码)', dropPct: -8.0, ratio: 0.30, timing: '挂单 -8% 点位', hint: '估值深度便宜区' },
       { name: '第 4 批 (恐慌托底)', dropPct: -12.0, ratio: 0.30, timing: '挂单 -12% 极限位', hint: '极端黑天鹅危机流动性枯竭点' },
     ];
+  }
+  if (isCautionZone && tiers.length > 0) {
+    tiers[0] = {
+      ...tiers[0],
+      name: '第 1 批 (谨慎观察位)',
+      timing: '仅轻仓观察，优先等回调触发',
+      hint: `当前综合信号为「${signal.short}」（${cs}/100），不建议现价重仓，保留弹药等回调挂单`,
+    };
   }
 
   let totalUnits = 0;
@@ -3462,10 +3621,10 @@ function calcPyramid(skipSave = false) {
           </thead>
           <tbody>
             ${processedTiers.map(t => `
-              <tr class="border-b border-[var(--border)]" style="${t.idx === 1 ? `background:${tintBg('var(--primary)', 8)};` : ''}">
+              <tr class="border-b border-[var(--border)]" style="${t.idx === 1 ? `background:${tintBg(isCautionZone ? 'var(--warning)' : 'var(--primary)', 8)};` : ''}">
                 <td class="py-2.5 px-2 font-semibold whitespace-nowrap">
                   ${t.name}
-                  ${t.idx === 1 ? '<span class="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)]">现阶段执行</span>' : ''}
+                  ${t.idx === 1 ? (isCautionZone ? '<span class="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-[var(--warning)] text-[var(--primary-foreground)]">谨慎观察</span>' : '<span class="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)]">现阶段执行</span>') : ''}
                 </td>
                 <td class="py-2.5 px-2 text-center font-mono font-bold text-sm text-[var(--primary)] whitespace-nowrap">${t.buyPrice} 点</td>
                 <td class="py-2.5 px-2 text-center font-mono whitespace-nowrap ${t.dropPct < 0 ? 'text-[var(--error)] font-semibold' : 'text-[var(--muted-foreground)]'}">${t.dropPct === 0 ? '现价' : fmtSigned(t.dropPct, 1) + '%'}</td>
@@ -3483,7 +3642,7 @@ function calcPyramid(skipSave = false) {
       <div class="mt-3 p-3 rounded-lg border border-[var(--border)] text-xs text-[var(--muted-foreground)] space-y-1" style="background:var(--content);">
         <div class="font-semibold text-[var(--foreground)] mb-1">🧠 左侧金字塔投资心法：</div>
         <div>• <strong>不追求买在最低点</strong>：没有人能在危机中买在绝对底部。金字塔建仓的目标是保证你的<strong>平均持仓成本处于历史低估区</strong>。</div>
-        <div>• <strong>消除踏空与恐慌的双重纠结</strong>：第1批立刻买入，防止行情突然V型反转踏空；后续批次提前挂好限价单，行情越跌不仅不慌，反而在按计划收集打折筹码！</div>
+        <div>• <strong>消除踏空与恐慌的双重纠结</strong>：${isCautionZone ? '当前综合信号偏向谨慎，第 1 批仅作轻仓观察，后续批次提前挂好回调限价单，耐心等待更有性价比的击球区！' : '第 1 批小仓建立底仓，防止行情突然反弹踏空；后续批次提前挂好限价单，行情越跌越按计划收集打折筹码！'}</div>
       </div>
     </div>
   `;
@@ -3765,11 +3924,13 @@ function renderCrisisMatrix() {
 function updateERP() {
   const pe = Number(MKT.forwardPE_sp500) || 17.1;
   const stockYield = (1 / pe) * 100;
-  const bondYield = 4.40; // 10Y Treasury
+  const rawBond = Number(MKT.bondYield10y);
+  const bondYield = Number.isFinite(rawBond) && rawBond > 0 ? rawBond : 5.02;
   const erp = stockYield - bondYield;
 
   const yEl = document.getElementById('erpStockYield');
   const bEl = document.getElementById('erpBondYield');
+  const bCapEl = document.getElementById('erpBondCaption');
   const vEl = document.getElementById('erpValue');
   const peEl = document.getElementById('erpPeCaption');
   const vdEl = document.getElementById('erpVerdict');
@@ -3783,7 +3944,8 @@ function updateERP() {
 
   if (yEl) yEl.textContent = stockYield.toFixed(2) + '%';
   if (bEl) bEl.textContent = bondYield.toFixed(2) + '%';
-  if (peEl) peEl.textContent = `基于前瞻 P/E ${pe.toFixed(1)}x (FactSet)`;
+  if (bCapEl) bCapEl.textContent = `FRED DGS10 (${getFieldDate('bondYield10y')})`;
+  if (peEl) peEl.textContent = `基于前瞻 P/E ${pe.toFixed(1)}x (FactSet · ${getFieldDate('forwardPE_sp500')})`;
   if (vEl) {
     vEl.textContent = fmtSigned(erp, 2) + '%';
     vEl.style.color = erpColor;
