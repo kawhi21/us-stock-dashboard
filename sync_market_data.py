@@ -401,29 +401,32 @@ def compute_real_backtest(cur_vix, cur_ma_dev, prev_backtest=None):
 
 def fetch_fred_latest(series_id, fallback_val, fallback_date):
     """从美联储 FRED 公开 CSV 接口抓取最新有效观测值与观测日期，异常时回退基准值。"""
-    url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}"
-    try:
-        resp = requests.get(
-            url,
-            headers={"User-Agent": "us-stock-dashboard/1.0"},
-            timeout=10,
-        )
-        if resp.status_code == 200 and resp.text:
-            lines = resp.text.splitlines()
-            for raw_line in reversed(lines[1:]):
-                line = raw_line.strip()
-                if not line or "," not in line:
-                    continue
-                date_str, val_str = line.split(",", 1)
-                date_str = date_str.strip()
-                val_str = val_str.strip()
-                if not val_str or val_str == ".":
-                    continue
-                val = round(float(val_str), 2)
-                if math.isfinite(val):
-                    return val, date_str, f"美联储 FRED {series_id} ({date_str})"
-    except Exception as exc:
-        print(f"  ⚠️ FRED {series_id} 抓取异常，回退基准值 ({fallback_date}): {exc}")
+    start_year = max(2020, datetime.now(timezone.utc).year - 1)
+    url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}&cosd={start_year}-01-01"
+    for attempt in range(2):
+        try:
+            resp = requests.get(
+                url,
+                headers={"User-Agent": "us-stock-dashboard/1.0"},
+                timeout=15,
+            )
+            if resp.status_code == 200 and resp.text:
+                lines = resp.text.splitlines()
+                for raw_line in reversed(lines[1:]):
+                    line = raw_line.strip()
+                    if not line or "," not in line:
+                        continue
+                    date_str, val_str = line.split(",", 1)
+                    date_str = date_str.strip()
+                    val_str = val_str.strip()
+                    if not val_str or val_str == ".":
+                        continue
+                    val = round(float(val_str), 2)
+                    if math.isfinite(val):
+                        return val, date_str, f"美联储 FRED {series_id} ({date_str})"
+        except Exception as exc:
+            if attempt == 1:
+                print(f"  ⚠️ FRED {series_id} 抓取异常，回退基准值 ({fallback_date}): {exc}")
     return (
         round(float(fallback_val), 2),
         fallback_date,
@@ -603,8 +606,14 @@ def fetch_market_metrics():
     def prev_macro(key, default_val, default_date):
         val = prev_market.get(key)
         d = prev_dates.get(key)
-        if isinstance(val, (int, float)) and math.isfinite(val):
-            return float(val), str(d) if d else default_date
+        # 仅当上一份快照有明确观测日期且不旧于核验基准日期时才沿用，避免旧值覆盖新基准
+        if (
+            isinstance(val, (int, float))
+            and math.isfinite(val)
+            and isinstance(d, str)
+            and d >= default_date
+        ):
+            return float(val), d
         return float(default_val), default_date
 
     fb_dgs10, fb_dgs10_date = prev_macro(

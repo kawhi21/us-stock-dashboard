@@ -14,8 +14,8 @@
       "indices": "2026-12-23",
       "vix": "2026-12-23",
       "fearGreed": "2026-12-23",
-      "bondYield10y": "2026-12-21",
-      "yieldCurve": "2026-12-22",
+      "bondYield10y": "2026-12-22",
+      "yieldCurve": "2026-12-23",
       "forwardPE_sp500": "2026-12-04",
       "forwardPE_nasdaq": "2026-12-04",
       "cape": "2026-12-04",
@@ -55,7 +55,7 @@
         "source": "yahoo_finance_daily_close"
       }
     },
-    "yieldCurve": 0.22,
+    "yieldCurve": 0.17,
     "usdcny": 6.6956,
     "history60d": [
       {
@@ -800,8 +800,8 @@
       "forwardPE_nasdaq": "MacroMicro / Yardeni Research (2026-12-04 核验)",
       "cape": "Robert Shiller / Multpl (2026-12-04 核验)",
       "buffett": "美联储 FRED / MacroMicro (Wilshire 5000 / GDP, 2026-12-04 核验)",
-      "bondYield10y": "美联储 FRED DGS10 (2026-12-21 核验回退)",
-      "yieldCurve": "美联储 FRED T10Y2Y (2026-12-22 核验回退)",
+      "bondYield10y": "美联储 FRED DGS10 (2026-12-22)",
+      "yieldCurve": "美联储 FRED T10Y2Y (2026-12-23)",
       "pmi": "ISM 制造业 PMI (2026-11 核验)"
     }
   },
