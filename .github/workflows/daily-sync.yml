@@ -106,6 +106,7 @@ jobs:
                   print(f"PUBLIC_PAGES_PREFLIGHT_NOT_READY: {type(error).__name__}")
           deploy, sync, notify = plan_publication(
               event, os.environ['SCHEDULE_CRON'], now, local, published, session, cutoff,
+              requested_session=requested_session,
           )
           notify = notify and os.environ['RUN_ATTEMPT'] == '1'
           print(f"RECOVERY_EVENT={event} REQUESTED_SESSION={requested_session}")
