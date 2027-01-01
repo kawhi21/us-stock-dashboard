@@ -5,7 +5,7 @@ import unittest
 from market_publication import publication_matches
 from market_sessions import (
     completed_session, plan_publication, publication_is_complete,
-    require_expected_session,
+    RECOVERY_MARKER, recovery_marker_session, require_expected_session,
 )
 
 
@@ -95,8 +95,34 @@ class RecoveryPlanTests(unittest.TestCase):
 
     def test_retries_never_duplicate_a_webhook(self):
         previous = market("2026-12-04")
-        self.assertEqual(self.plan("schedule", PRIMARY, market(), previous), (True, True, False))
+        self.assertEqual(self.plan("schedule", PRIMARY, market(), previous), (True, False, False))
         self.assertEqual(self.plan("workflow_dispatch", "", previous, previous), (True, True, False))
+
+    def test_external_recovery_is_session_bound_and_does_not_duplicate(self):
+        previous = market("2026-12-04")
+        def plan(requested, local, published):
+            return plan_publication("external_recovery", "", NOW, local, published,
+                                    SESSION, CUTOFF, requested_session=requested)
+        self.assertEqual(plan(SESSION, previous, previous), (True, True, False))
+        self.assertEqual(plan(SESSION, market(), previous), (True, False, False))
+        self.assertEqual(plan(SESSION, market(), market()), (False, False, False))
+        for date in ("2026-12-04", "2026-12-08", None):
+            self.assertEqual(plan(date, previous, previous), (False, False, False))
+
+    def test_only_single_marker_path_can_request_recovery(self):
+        marker = '{"session": "2026-12-07"}'
+        self.assertEqual(recovery_marker_session([RECOVERY_MARKER], marker), SESSION)
+        self.assertIsNone(recovery_marker_session([RECOVERY_MARKER, "index.html"], marker))
+        for bad in ('{"session": null}', '{"session": "2026-02-30"}', '{"session":"2026-12-07","x":1}'):
+            with self.assertRaises(ValueError):
+                recovery_marker_session([RECOVERY_MARKER], bad)
+
+    def test_regular_recovery_republishes_complete_saved_snapshot(self):
+        previous = market("2026-12-04")
+        partial = market()
+        partial["coreCloseDates"]["vix"] = "2026-12-04"
+        self.assertEqual(self.plan("schedule", BACKSTOP, market(), previous), (True, False, False))
+        self.assertEqual(self.plan("schedule", BACKSTOP, partial, previous), (True, True, False))
 
     def test_main_push_without_qualifying_snapshot_repairs_before_release(self):
         previous = market("2026-12-04")

@@ -11,6 +11,7 @@ from etf_freshness import ETF_KEYS, date_or_none, validate_etf_snapshot
 NY = ZoneInfo("America/New_York")
 PUBLIC_MARKET_URL = "https://kawhi21.github.io/us-stock-dashboard/market_data.json"
 CORE_KEYS = ("sp500", "nasdaq", "vix")
+RECOVERY_MARKER = "ops/market-sync-recovery.json"
 
 
 @lru_cache(maxsize=1)
@@ -103,10 +104,25 @@ def read_public_market(url=PUBLIC_MARKET_URL):
     return market
 
 
-def plan_publication(event, cron, now, local, published, session, cutoff):
+def recovery_marker_session(changed, marker_text):
+    """Recognize only marker-only pushes, and reject malformed marker writes."""
+    if changed != [RECOVERY_MARKER]:
+        return None
+    data = json.loads(marker_text)
+    if not isinstance(data, dict) or set(data) != {"session"} or not date_or_none(data["session"]):
+        raise ValueError("Recovery marker must contain a valid ISO session date")
+    return data["session"]
+
+
+def plan_publication(event, cron, now, local, published, session, cutoff,
+                     requested_session=None):
     """Plan a repeatable sync without sending an alert from recovery runs."""
+    if event == "external_recovery" and requested_session != session:
+        return False, False, False
     deploy = event == "push" or not publication_is_complete(published, session, cutoff)
-    sync = deploy
+    # A failed Pages deployment may already have saved a complete snapshot on main.
+    # Republish it without depending on another provider fetch.
+    sync = deploy and not publication_is_complete(local, session, cutoff)
     if event == "push":
         try:
             require_expected_session(local, session, cutoff)
